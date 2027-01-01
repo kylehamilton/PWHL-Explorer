@@ -29,6 +29,9 @@ export function remainingSOS(teamsRows, games) {
 // These are safe bounds. A tie on points does not count as clinched, and games
 // between rivals are not worked through, so a team can be in or out a little
 // before this says so. rank_teams skips head-to-head after all wins.
+// Early in the season every magic number is large and says little, so near
+// marks the ones worth showing: 30 points or fewer, or ten regulation wins.
+export const NEAR = 30;
 export function playoffStatus(teamsRows, games, sosMap) {
   const sos = sosMap || remainingSOS(teamsRows, games);
   const out = new Map();
@@ -44,12 +47,15 @@ export function playoffStatus(teamsRows, games, sosMap) {
       return { ...r, pts: r.points, left, max: r.points + 3 * left };
     });
     const over = enriched.every((x) => x.left === 0);
+    // Once the playoff schedule is out, it shows who is in, tiebreaks and all.
+    const cup = new Set(games.filter((g) => g.type === 'playoffs').flatMap((g) => [g.home, g.away]));
+    const known = rows.filter((r) => cup.has(r.id)).length === 4;
     for (const me of enriched) {
       const others = enriched.filter((x) => x.id !== me.id);
       if (others.length < 4) continue;
       if (over) {
-        const inside = me.rank <= 4;
-        const tied = others.some((r) => (r.rank <= 4) !== inside &&
+        const inside = known ? cup.has(me.id) : me.rank <= 4;
+        const tied = !known && others.some((r) => (r.rank <= 4) !== inside &&
           ['points', 'gp', 'rw', 'otw', 'sow'].every((k) => me[k] === r[k]));
         if (tied) out.set(me.id, { state: 'pending', label: 'Tiebreak pending' });
         else out.set(me.id, inside
@@ -65,7 +71,7 @@ export function playoffStatus(teamsRows, games, sosMap) {
         out.set(me.id, { state: 'eliminated', label: 'Eliminated', magic: null, max: me.max });
       } else {
         const magic = fourthOtherMax + 1 - me.pts;
-        out.set(me.id, { state: 'alive', label: `Magic # ${magic}`, magic, max: me.max });
+        out.set(me.id, { state: 'alive', label: `Magic # ${magic}`, magic, near: magic <= NEAR, max: me.max });
       }
     }
   }

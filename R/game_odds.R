@@ -127,9 +127,13 @@ win_odds <- function(schedule, season, elo, ratings, inputs, regression, goal_dr
 }
 
 # Play out the rest of the schedule many times and count who makes the playoffs.
-# play_game decides one game in every simulated season at once. It comes from
+# play_game decides one game in every simulated season at once. Each side is one
+# team, or a different team in each season. on marks the seasons where the game
+# takes place. It comes from
 # play_with_ratings (below), play_with_elo (elo.R) or play_with_goal_model (bayes.R).
-simulate_season <- function(table, schedule, season, play_game, n = settings$n_season_sims) {
+# playoffs: real playoff games from playoff_games(). With it, every simulated
+# season goes on to a champion. Without it, the season stops at the standings.
+simulate_season <- function(table, schedule, season, play_game, n = settings$n_season_sims, playoffs = NULL) {
   left <- filter(schedule, season == .env$season, !final, game_type == "regular") |> arrange(date, game_id)
   ids <- table$team_id
   stopifnot(all(c(left$home_id, left$away_id) %in% ids))
@@ -161,13 +165,15 @@ simulate_season <- function(table, schedule, season, play_game, n = settings$n_s
   for (conf in unique(table$conference)) {
     rows <- which(table$conference == conf)
     if (all(gp[rows] == table$gp[rows])) {
-      place[rows, ] <- table$rank[rows]
+      # A head-to-head tiebreak can move the cut. The playoff schedule settles it.
+      real <- ids[rows] %in% c(playoffs$home_id, playoffs$away_id)
+      place[rows, ] <- if (sum(real) == 4) rank(table$rank[rows] + 100 * !real) else table$rank[rows]
     } else {
       place[rows, ] <- apply(-key[rows, , drop = FALSE], 2, rank, ties.method = "first")
     }
   }
 
-  tibble(
+  odds <- tibble(
     team_id = ids,
     playoff_odds = rowMeans(place <= 4),
     first_odds = rowMeans(place == 1),
@@ -176,6 +182,8 @@ simulate_season <- function(table, schedule, season, play_game, n = settings$n_s
     points_low = apply(pts, 1, quantile, 0.1, type = 1),
     points_high = apply(pts, 1, quantile, 0.9, type = 1)
   )
+  if (is.null(playoffs)) return(odds)
+  left_join(odds, simulate_playoffs(place, key, table$conference, play_game, playoffs), by = "team_id")
 }
 
 # Ratings are uncertain, so each simulated season draws its own set.
@@ -184,14 +192,15 @@ play_with_ratings <- function(ratings, n = settings$n_season_sims) {
   root <- chol(ratings$cov + diag(1e-9, nrow(ratings$cov)))
   draws <- ratings$rating + t(root) %*% matrix(rnorm(length(ratings$rating) * n), ncol = n)
   rownames(draws) <- names(ratings$rating)
-  function(h, a) {
-    m <- draws[h, ] - draws[a, ] + ratings$edge
+  play <- function(h, a, on = TRUE) {
+    m <- draws[team_cells(draws, h)] - draws[team_cells(draws, a)] + ratings$edge
     gh <- rpois(n, pmax((ratings$total + m) / 2, 0.3))
     ga <- rpois(n, pmax((ratings$total - m) / 2, 0.3))
     late <- gh == ga
     home <- if_else(late, runif(n) < 0.5, gh > ga)
     list(home = home, late = late, margin = if_else(late, if_else(home, 1, -1), gh - ga))
   }
+  structure(play, strength = \() draws)
 }
 
 # Pretend it is partway through a finished season and simulate the rest.

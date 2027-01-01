@@ -12,6 +12,11 @@ message("Updating ", season_label(season))
 if (!file.exists("models/models.rds")) {
   stop("No saved models. Run fit_models.R first.", call. = FALSE)
 }
+# The GitHub workflow refits by itself when this happens.
+if (!models_match() && Sys.getenv("ALLOW_OLD_MODELS") != "true") {
+  stop("The saved models were fitted with different model code. Run fit_models.R, then a forced update. ",
+       "If the change cannot affect the models, set ALLOW_OLD_MODELS=true to go on without a refit.", call. = FALSE)
+}
 models <- readRDS("models/models.rds")
 
 raw <- load_raw(first_season:season)
@@ -69,7 +74,7 @@ table_now <- standings(results, filter(d$schedule, season == .env$season))
 rated_seasons <- sort(setdiff(union(unique(margins$season), season), first_season))
 inputs <- game_table(results, games, d$schedule, models$projection$priors,
                      rating_gaps(margins, d$schedule, rated_seasons, models$game$ratings))
-simulate <- \(play) simulate_season(table_now, d$schedule, season, play)
+simulate <- \(play) simulate_season(table_now, d$schedule, season, play, playoffs = playoff_games(d$schedule, season))
 strength <- tibble(team_id = teams$team_id, elo = unname(elo$rating), rating = unname(ratings$rating))
 extras <- list(
   projections = projections,
@@ -93,6 +98,8 @@ staging <- paste0(live, "_new")
 unlink(staging, recursive = TRUE)
 dir.create(staging, recursive = TRUE)
 export_season(d, others, season, staging, extras, elo_season_history(elo, season))
+write_json(update_record(read_record(live, season), extras$upcoming, models$replayed, d$schedule, season),
+           staging, season, "record.json")
 
 # Rebuild history on corrections, season rollover or a full rebuild.
 for (s in setdiff(unique(d$events$season), season)) {
@@ -104,6 +111,7 @@ for (s in setdiff(unique(d$events$season), season)) {
   } else {
     message("  rebuilding ", season_label(s))
     export_season(d, others, s, staging, elo_history = elo_season_history(elo, s))
+    write_json(update_record(read_record(live, s), NULL, models$replayed, d$schedule, s), staging, s, "record.json")
   }
 }
 export_meta(d, season, models, checks, staging, fingerprints)

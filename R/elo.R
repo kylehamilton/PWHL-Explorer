@@ -65,16 +65,19 @@ tune_elo <- function(margins, seasons) {
 play_with_elo <- function(elo, n = settings$n_season_sims) {
   set.seed(settings$seed)
   rating <- matrix(elo$rating, length(elo$rating), n, dimnames = list(names(elo$rating), NULL))
-  function(h, a) {
-    p <- elo_expected(rating[h, ], rating[a, ], elo$edge)
+  play <- function(h, a, on = TRUE) {
+    home_cells <- team_cells(rating, h)
+    away_cells <- team_cells(rating, a)
+    p <- elo_expected(rating[home_cells], rating[away_cells], elo$edge)
     late <- runif(n) < elo$late_share
     home <- runif(n) < if_else(late, 0.5, pmin(pmax((p - elo$late_share / 2) / (1 - elo$late_share), 0.02), 0.98))
-    change <- elo$K * elo$weight * (elo_score(home, late) - p)
-    rating[h, ] <<- rating[h, ] + change
-    rating[a, ] <<- rating[a, ] - change
+    change <- on * elo$K * elo$weight * (elo_score(home, late) - p)
+    rating[home_cells] <<- rating[home_cells] + change
+    rating[away_cells] <<- rating[away_cells] - change
     # Elo does not predict scores, so goal difference moves by one.
     list(home = home, late = late, margin = if_else(home, 1, -1))
   }
+  structure(play, strength = \() rating)
 }
 
 # Per-team Elo trajectory for one season (starting rating + after each game).

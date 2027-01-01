@@ -43,14 +43,55 @@ stopifnot(source_fingerprints(list(schedule = schedule), 2028)$past !=
           source_fingerprints(list(schedule = inputs$schedule), 2028)$past)
 message("PASS normalized source correction")
 
-# A new misattribution should fail even with a matching team total.
+# A stray feed error is reported and allowed. compare_penalties must still see it.
 d <- list(events = tibble(event = "penalty", game_id = 380L, team_id = 6L, penalized_id = 345L, penalty_minutes = 5),
           skaters = tibble(game_id = 380L, player_id = 345L, penalty_minutes = 5),
           goalies = tibble(), team_box = tibble(game_id = 380L, team_id = 6L, penalty_minutes = 5))
-stopifnot(nrow(check_penalties(d)) == 0)
+stopifnot(length(suppressMessages(compare_penalties(d))$new_games) == 0)
 d$events$penalized_id <- 100L
-stopifnot(inherits(try(check_penalties(d), silent = TRUE), "try-error"))
-message("PASS penalty reconciliation and rejection of new mismatches")
+stopifnot(suppressMessages(compare_penalties(d))$new_games == 380)
+d$events$penalized_id <- 345L
+d$events$penalty_minutes <- NA_real_
+stopifnot(suppressMessages(compare_penalties(d))$new_games == 380)
+message("PASS penalty reconciliation finds new mismatches and missing minutes")
+
+# The bracket: a lopsided league, a real pick and real results.
+ids <- tab$team_id
+n <- 50
+place <- matrix(tab$rank, 12, n)
+record <- matrix(rev(seq_along(ids)), 12, n, dimnames = list(ids, NULL))
+power <- matrix(rev(seq_along(ids)), 12, n, dimnames = list(ids, NULL))
+stronger_wins <- structure(\(h, a, on = TRUE) list(home = power[team_cells(power, h)] > power[team_cells(power, a)]),
+                           strength = \() power)
+bracket <- \(played) simulate_playoffs(place, record, tab$conference, stronger_wins, played)
+none <- tibble(home_id = integer(), away_id = integer(), home_win = logical())
+free <- bracket(none)
+stopifnot(sum(free$round2_odds) == 4, sum(free$final_odds) == 2, free$title_odds[free$team_id == ids[1]] == 1)
+east <- arrange(filter(tab, conference == "East"), rank)$team_id
+swept <- bracket(tibble(home_id = c(east[1], east[4]), away_id = c(east[4], east[1]), home_win = c(FALSE, TRUE)))
+stopifnot(swept$round2_odds[swept$team_id == east[4]] == 1, swept$title_odds[swept$team_id == east[1]] == 0)
+message("PASS playoff bracket, with and without real results")
+
+# Odds are replaced until a game is final, and never after that.
+games <- tibble(season = 2027L, game_id = 1:3, final = c(FALSE, FALSE, TRUE))
+odds <- \(p) tibble(game_id = 1:2, home_win = p, home_win__win2 = p)
+replayed <- tibble(season = 2027L, game_id = 1:3, elo = 0.9, ratings = 0.9, regression = 0.9, bayes = 0.9)
+one <- update_record(tibble(), odds(0.6), replayed, games, 2027L, as.Date("2026-12-30"))
+two <- update_record(one, odds(0.7), replayed, games, 2027L, as.Date("2026-12-31"))
+done <- update_record(two, tibble(), replayed, mutate(games, final = TRUE), 2027L, as.Date("2027-01-02"))
+stopifnot(one$home_win == c(0.6, 0.6, 0.9), one$saved == c(TRUE, TRUE, FALSE), two$home_win[1:2] == 0.7,
+          done$home_win == c(0.7, 0.7, 0.9), done$as_of[1:2] == "2026-12-31", identical(done$saved, two$saved))
+# The same through a file, starting from a season with no saved odds yet.
+dir <- tempfile()
+write_json(update_record(tibble(), NULL, replayed, games, 2027L), dir, 2027, "record.json")
+back <- update_record(read_record(dir, 2027L), odds(0.6), replayed, games, 2027L, as.Date("2026-12-30"))
+stopifnot(identical(back$home_win, one$home_win), identical(back$as_of, one$as_of))
+stopifnot(nrow(read_record(dir, 2024L)) == 0)
+message("PASS track record keeps the last odds from before each game")
+
+# The saved models must match the code, or the next update will stop.
+stopifnot(models_match())
+message("PASS saved models match the model code")
 
 # The evaluation must consume held-out xG, even if the descriptive xG differs.
 shots <- tibble(season = 2024:2025, empty_net = FALSE, goalie_id = 2L, player_id = 1L,

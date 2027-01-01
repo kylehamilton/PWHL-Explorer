@@ -40,6 +40,7 @@ settings <- list(
   n_sims = 4000,                # simulated seasons per player
   n_season_sims = 10000,        # simulated finishes for playoff odds
   max_missing_games = 3,        # finished games allowed to be missing from the feed
+  max_penalty_share = 0.1,      # share of a season's games whose penalties may differ from the box score
   bayes_iter = 4000,            # per chain, with four chains, half of it warmup
   talent_iter = 2000,           # fewer for the shot model, which has 20,000 rows
   bayes_draws = 1000,           # posterior draws kept for the daily update

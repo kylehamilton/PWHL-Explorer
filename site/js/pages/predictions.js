@@ -8,19 +8,21 @@ import { picked } from '../models.js';
 import { modelSelect } from '../options.js';
 import { gameCard } from './games.js';
 import { remainingSOS, playoffStatus } from '../schedule.js';
+import { loadRecord, recordCard } from '../record.js';
 
 const statusChip = (st) => {
   if (!st) return null;
   if (st.state === 'clinched') return h('span', { class: 'chip ok' }, 'Clinched');
   if (st.state === 'eliminated') return h('span', { class: 'chip limit' }, 'Eliminated');
   if (st.state === 'pending') return h('span', { class: 'chip watch' }, st.label);
+  if (!st.near) return null;
   const tip = 'Points needed to guarantee a playoff spot. Points dropped by rivals can lower this number. Ties are not counted as safe.';
   return h('span', { class: 'soft small num', title: tip, 'aria-label': `Magic number ${st.magic}. ${tip}` }, `M# ${st.magic}`);
 };
 
 export async function render() {
   if (!isCurrent()) return { title: 'Predictions', view: [h('h1', null, 'Predictions'), h('p', { class: 'lead' }, `${seasonLabel(app.season)} is over, so there is nothing left to predict.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: '#predictions' }, `Go to ${seasonLabel(app.meta.season)}`))] };
-  const [rows, list, games, checks] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), load('model_checks.json')]);
+  const [rows, list, games, checks, record] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), load('model_checks.json'), loadRecord()]);
   const next = games.filter((g) => !g.final && g.home_win !== undefined && g.home_win !== null);
   const regular = games.some((g) => !g.final && g.type === 'regular');
   if (!next.length) return { title: 'Predictions', view: [h('h1', null, 'Predictions'), h('p', { class: 'lead' }, `Every game in ${seasonLabel(app.season)} has been played. Predictions return when next season starts.`)] };
@@ -42,26 +44,44 @@ export async function render() {
   const drawGames = (n) => { gamesBox.replaceChildren(...next.slice(0, n).map(gameCard)); more.replaceChildren(next.length > n ? h('button', { type: 'button', class: 'btn', onclick: () => drawGames(n + 16) }, 'Show more games') : ''); };
   drawGames(8);
 
+  // What a bar shows. The playoff odds fill the bar at 100%. The others are
+  // small, so their bars are drawn against the best team.
+  const GOALS = [['playoff_odds', 'Make the playoffs'], ['final_odds', 'Reach the final'], ['title_odds', 'Win the Walter Cup']]
+    .filter(([k]) => rows.some((r) => r[k] != null) && (regular || k !== 'playoff_odds'));
+  let goal = GOALS[0]?.[0];
   const playoff = (g) => {
-    const set = rows.filter((r) => r.conference === g).sort((a, b) => b.playoff_odds - a.playoff_odds);
+    const top = goal === 'playoff_odds' ? 1 : Math.max(0.01, ...rows.map((r) => r[goal] ?? 0));
+    const set = rows.filter((r) => r.conference === g).sort((a, b) => b[goal] - a[goal] || b.playoff_odds - a.playoff_odds);
+    const near = set.some((r) => status.get(r.id)?.near || ['clinched', 'eliminated', 'pending'].includes(status.get(r.id)?.state));
     const title = g === 'League' ? 'Standings' : `${g}ern Conference`;
     return card(title, h('ul', { class: 'leaders' }, set.map((r) => {
       const st = status.get(r.id);
-      const odds = st?.state === 'pending' ? null : r.playoff_odds;
+      const odds = st?.state === 'pending' ? null : r[goal];
       return h('li', null, h('span', { class: 'who' }, teamLink(r.id), st && st.state !== 'alive' ? statusChip(st) : null),
         h('b', null, fmt.odds(odds)),
-        odds == null ? null : h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * odds}%;background:${teamColor(team(r.id))}` })));
+        odds == null ? null : h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${(100 * odds) / top}%;background:${teamColor(team(r.id))}` })));
     })),
-    dataTable('Projected points, magic numbers & schedule', [
+    !regular ? null : dataTable(near ? 'Projected points, schedule and magic numbers' : 'Projected points and schedule', [
       { key: 'id', label: 'Team', name: true, cell: (r) => team(r.id).city },
       { key: 'points', label: 'Now' }, { key: 'points_median', label: 'Final' },
       { key: 'r', label: '80% range', get: (r) => `${r.points_low} to ${r.points_high}` },
       { key: 'first_odds', label: 'First', long: 'Chance of finishing first', fmt: fmt.odds },
+      { key: 'title_odds', label: 'Cup', long: 'Chance of winning the Walter Cup', fmt: fmt.odds },
       { key: 'sos', label: 'Rem. SOS', long: 'Average Elo of remaining opponents (1500 is average)', get: (r) => sos.get(r.id)?.elo, fmt: fmt.n },
       ...(app.analyst ? [{ key: 'sos_net', label: 'Opp. net', long: 'Average Bayesian net goals/game of remaining opponents', get: (r) => sos.get(r.id)?.net, fmt: (v) => (v === null || v === undefined ? '–' : (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v)) }] : []),
-      { key: 'magic', label: 'Status', long: 'Clinch, elimination, or playoff magic number (3-point system)', get: (r) => status.get(r.id)?.label ?? '–', cell: (r) => statusChip(status.get(r.id)) }
+      ...(near ? [{ key: 'magic', label: 'Status', long: 'Clinch, elimination, or playoff magic number (3-point system)', cell: (r) => statusChip(status.get(r.id)) ?? '–' }] : [])
     ], set));
   };
+
+  const ABOUT = {
+    playoff_odds: 'The percentage is the share of simulated seasons a team finishes in its conference\u2019s top four.',
+    final_odds: 'The percentage is the share of simulated seasons a team plays for the Walter Cup.',
+    title_odds: 'The percentage is the share of simulated seasons a team wins the Walter Cup.'
+  };
+  const CUP = ' Each simulated season goes on through the playoffs: a best-of-three first round, then two best-of-five rounds. First place in each conference picks the weaker of third and fourth, and the team with the better record has home ice.';
+  const cards = h('div', { class: 'grid two' }), about = h('p', { class: 'soft' });
+  const drawOdds = () => { about.textContent = ABOUT[goal] + (goal === 'playoff_odds' ? '' : CUP); cards.replaceChildren(...groups.map(playoff)); };
+  if (goal) drawOdds();
 
   const box = h('div');
   const withProj = list.filter((p) => p.projection);
@@ -81,8 +101,10 @@ export async function render() {
   return { title: 'Predictions', view: [
     h('div', { class: 'titles' }, h('h1', null, 'Predictions'), h('p', { class: 'lead' }, regular ? how : 'Win odds for the playoffs.')),
     h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Next games'), app.analyst ? h('div', { class: 'controls' }, modelSelect('win', 'pick-win', 'Win odds model')) : null, gamesBox, more),
-    !regular ? null : h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Playoff predictions'), app.analyst ? h('div', { class: 'controls' }, modelSelect('playoffs', 'pick-playoffs', 'Playoff model')) : null, h('p', { class: 'soft' }, 'The percentage is the share of simulated seasons a team finishes in its conference\u2019s top four. Open the tables below for remaining strength of schedule and magic numbers.'), h('div', { class: 'grid two' }, groups.map(playoff))),
+    !goal ? null : h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Playoff predictions'), app.analyst ? h('div', { class: 'controls' }, modelSelect('playoffs', 'pick-playoffs', 'Playoff model')) : null,
+      GOALS.length > 1 ? choices('Show the chance to', GOALS, goal, (v) => { goal = v; drawOdds(); }) : null, about, cards),
     !regular ? null : card('Player predictions', h('p', { class: 'prose' }, howPlayers), app.analyst ? h('div', { class: 'controls' }, modelSelect('projection', 'pick-projection', 'Player model')) : null, choices('Projected', [['points', 'Points'], ['goals', 'Goals'], ['assists', 'Assists']], 'points', (v) => { stat = v; drawPlayers(); }),
-      choices('Players', [['all', 'Everyone'], ['F', 'Forwards'], ['D', 'Defenders'], ['rookies', 'Rookies']], 'all', (v) => { who = v; drawPlayers(); }), box)
+      choices('Players', [['all', 'Everyone'], ['F', 'Forwards'], ['D', 'Defenders'], ['rookies', 'Rookies']], 'all', (v) => { who = v; drawPlayers(); }), box),
+    recordCard(record, games, { analyst: app.analyst, model: picked('win').name })
   ] };
 }

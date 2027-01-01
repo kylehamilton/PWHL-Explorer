@@ -124,7 +124,8 @@ compare_projections <- function(results, rookies = integer()) {
     tibble(model = name, mae = mean(abs(pts$median - pts$actual)), rmse = sqrt(mean((pts$mean - pts$actual)^2)),
            deviance = deviance, rookie_mae = mean(abs(new$median - new$actual)),
            crps = mean(map2_dbl(pts$draws, pts$actual, crps)),
-           coverage = coverage(pts, 0.8)$actual)
+           # As shown on the site: whole numbers, with both ends included.
+           coverage = mean(pts$actual >= pts$low80 & pts$actual <= pts$high80))
   }) |>
     list_rbind()
   pace <- filter(results[[1]], stat == "points")

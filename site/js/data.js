@@ -6,6 +6,7 @@ export const app = {
   look: 'auto',     // light, dark or auto
   colors: 0,        // a team id, or 0 for PWHL colors
   picks: { xg: '', projection: '', win: '', playoffs: '' }, // second models, by ending
+  site: '',         // the published address, when there are share pages
   refresh: () => {} // main.js puts the redraw function here
 };
 

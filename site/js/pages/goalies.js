@@ -4,6 +4,7 @@ import { app, inSeason, load, team, to, seasonLabel } from '../data.js';
 import { teamLink, percentLikely } from '../metrics.js';
 import { shotExplorer, intervals, trend } from '../charts.js';
 import { badge, portrait } from '../theme.js';
+import { shareButton } from '../share.js';
 
 const LEVEL = { low: 'Low danger', medium: 'Medium danger', high: 'High danger' };
 const link = (g) => h('a', { class: 'who', href: to('goalie', g.id) }, badge(team(g.team)), g.name);
@@ -104,7 +105,7 @@ export async function renderOne({ ids: [id] }) {
     { key: 'saves', label: 'SV', long: 'Saves' }, { key: 'goals_against', label: 'GA', long: 'Goals against' }, { key: 'shots_against', label: 'SA', long: 'Shots against' }, ...(app.analyst ? [{ key: 'xg_against', label: 'xGA', long: 'Expected goals against', fmt: fmt.d2 }] : []), { key: 'minutes', label: 'Time', long: 'Minutes', fmt: fmt.clock, raw: (r) => r.minutes }];
   return {
     title: g.name, team: team(g.team), view: [picker,
-      h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'profile' }, portrait(g, team(g.team)), h('div', { class: 'titles' }, h('p', { class: 'soft' }, teamLink(g.team, true), ', goalie'), h('h1', null, g.name)), h('p', { class: 'lead' }, words)),
+      h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'profile' }, portrait(g, team(g.team)), h('div', { class: 'titles' }, h('p', { class: 'soft' }, teamLink(g.team, true), ', goalie'), h('h1', null, g.name)), h('p', { class: 'lead' }, words), shareButton(g.name, 'goalie', g.id)),
         stats([['Games', g.gp], ['Save percentage', fmt.sv(g.save_pct)], ['Goals against per 60', fmt.d2(g.gaa)], ['Goals saved', fmt.sign(v)]])),
       h('div', { class: 'grid wide-narrow' }, card('Shots she has faced', shotExplorer(more.shots, more.games, { goalie: true })),
         h('div', { class: 'stack' }, card('Saves by danger', h('p', { class: 'soft' }, 'High-danger shots score at least 12% of the time on average. Low-danger shots score under 5%.'),

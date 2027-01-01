@@ -64,7 +64,7 @@ function projection(c) {
     intro: `${modelName('projection')}. Backtested on ${s} at 25% and 50% of the schedule.`,
     checks: [
       judge(early.model < early.current_pace, 'Skill over current pace', `Points MAE ${fmt.d1(early.model)} vs ${fmt.d1(early.current_pace)}`, 'Beats extrapolation.', 'No gain.'),
-      judge(Math.abs(eighty.actual - 0.8) <= 0.05, 'Interval coverage', `80% PI covers ${p0(eighty.actual)}`, 'Near nominal.', eighty.actual < 0.8 ? 'Too narrow.' : 'Too wide.'),
+      judge(Math.abs(eighty.actual - 0.8) <= 0.05, 'Interval coverage', `80% PI covers ${p0(eighty.actual)}`, 'Near nominal.', eighty.actual < 0.8 ? 'Narrow when ties at the edges are split. The whole-number ranges on the site hold more.' : 'Too wide.'),
       judge(fit >= 4, 'Posterior predictive', `${fit} of 5 counts in 95% PI`, 'Count distribution fits.', 'Counts misfit.'),
       limit('Cold start', picked('projection').id === 'bayes' ? 'Rookies start at the average for first-year players.' : 'Rookies shrink to the position mean.'),
       limit('Availability', 'Role, team and health held fixed.')
@@ -77,7 +77,7 @@ function projection(c) {
           dots: c.per_game.map((d) => ({ x: d.points, y: d.simulated, low: d.low, high: d.high, miss: d.observed < d.low || d.observed > d.high })), tips: (d, i) => [`${i === 4 ? '4 or more' : i} points`, [`Actual ${fmt.d1(c.per_game[i].observed * 100)}%`, `Simulated ${fmt.d1(d.y * 100)}%`]] });
       },
       () => dataTable(null, [{ key: 'points', label: 'Points', name: true, cell: (r) => (r.points === 4 ? '4+' : r.points) }, { key: 'observed', label: 'Actual', get: (r) => fmt.d1(r.observed * 100) + '%' }, { key: 'simulated', label: 'Simulated', get: (r) => fmt.d1(r.simulated * 100) + '%' }], c.per_game)],
-      ['Range coverage', 'Dots should sit on the dashed line.', () => plot({ x: [0.4, 1], y: [0.4, 1], xt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), yt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), xLabel: 'Promised', lines: [[[0.4, 0.4], [1, 1]]], label: 'Promised against actual coverage of the projection ranges.',
+      ['Range coverage', 'Dots should sit on the dashed line. A total right at the edge of a range is counted in or out at random.', () => plot({ x: [0.4, 1], y: [0.4, 1], xt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), yt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), xLabel: 'Promised', lines: [[[0.4, 0.4], [1, 1]]], label: 'Promised against actual coverage of the projection ranges.',
         dots: c.coverage.map((d) => ({ x: d.promised, y: d.actual, miss: Math.abs(d.actual - d.promised) > 0.05 })), tips: (d) => [`Promised ${p0(d.x)}`, [`Actual ${p0(d.y)}`]] }),
       () => dataTable(null, [{ key: 'promised', label: 'Promised', name: true, cell: (r) => p0(r.promised) }, { key: 'actual', label: 'Actual', get: (r) => p0(r.actual) }], c.coverage)],
       ['Projected against actual points', 'Each dot is a player. Closer to the line is better.', () => {

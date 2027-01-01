@@ -122,6 +122,8 @@ main{max-width:1280px;margin:0 auto;padding:28px 24px 40px;display:flex;flex-dir
 .btn[aria-pressed=true],.btn.solid{background:var(--solid);border-color:var(--solid);color:var(--on-solid)}
 .btn.icon{width:44px;padding:0;flex:none}
 .btns{display:flex;flex-wrap:wrap;gap:6px}
+.share{display:flex;gap:8px}
+.share-link{width:min(100%,420px);font:inherit;font-size:16px;padding:8px 10px;border:1px solid var(--control);border-radius:8px;background:var(--card);color:var(--ink)}
 input[type=range]{accent-color:var(--solid);min-height:32px;padding:0}
 
 /* Player heading: picture, name, then the summary */

@@ -228,8 +228,17 @@ rookies <- skater_seasons(games) |>
   filter(first == test_on) |>
   pull(player_id)
 
+# Odds for past games, each from earlier games only, for the track record.
+replayed <- select(held_games, season, game_id, elo, ratings, regression, any_of("bayes"))
+if (!"bayes" %in% names(replayed)) {
+  replayed <- left_join(replayed, if (is.null(old$replayed)) tibble(game_id = integer(), bayes = double()) else
+    select(old$replayed, game_id, bayes), by = "game_id")
+}
+
 models <- list(
   fitted_on = Sys.Date(),
+  code_key = model_key(),
+  replayed = replayed,
   xg = xg_ridge,
   xg_smooth = xg_smooth,
   xg_boost = xg_boost,

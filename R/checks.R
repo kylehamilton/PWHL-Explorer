@@ -17,9 +17,13 @@ check_goalie_totals <- function(games, totals) {
   if (nrow(bad)) stop("Game GSAx differs from season totals for goalie IDs ", toString(bad$player_id))
 }
 
-check_penalties <- function(d) {
-  pens <- filter(d$events, event == "penalty")
-  if (anyNA(pens$penalty_minutes)) stop("Missing penalty minutes in the play-by-play.")
+# Compare penalty minutes in the play-by-play with the box scores. The feed gets
+# a few wrong: about one game in 45 so far. Those are listed and allowed. A mistake in
+# this code would show up in many games at once, and that stops the update.
+compare_penalties <- function(d) {
+  pens <- d$events |>
+    filter(event == "penalty") |>
+    mutate(penalty_minutes = coalesce(penalty_minutes, -1)) # a missing value never matches
   teams_box <- d$team_box |>
     semi_join(d$events, by = "game_id") |>
     select(game_id, team_id, box = penalty_minutes)
@@ -27,7 +31,6 @@ check_penalties <- function(d) {
     summarise(pbp = sum(penalty_minutes), .by = c(game_id, team_id)) |>
     full_join(teams_box, by = c("game_id", "team_id")) |>
     filter(is.na(box) | coalesce(pbp, 0) != box)
-  if (nrow(team_diff)) stop("Team PIM differs from box score in games ", toString(unique(team_diff$game_id)))
 
   # Bench penalties count only toward team totals. Include goalie penalties.
   box <- bind_rows(d$skaters, d$goalies) |>
@@ -40,7 +43,7 @@ check_penalties <- function(d) {
     full_join(box, by = c("game_id", "player_id")) |>
     mutate(pbp = coalesce(pbp, 0)) |>
     filter(is.na(box) | pbp != box)
-  # Published feed discrepancies. Accept only the exact totals, never a whole game.
+  # Published feed discrepancies. Only these exact totals count as known.
   known <- tribble(
     ~game_id, ~player_id, ~pbp, ~box,
     12, 38, 4, 2,   22, 60, 2, 0,
@@ -49,14 +52,30 @@ check_penalties <- function(d) {
     210, 63, 2, 0,  248, 44, 2, 0,  269, 52, 2, 0,  303, 62, 2, 0
   )
   unexpected <- anti_join(diff, known, by = names(known))
-  if (nrow(unexpected)) stop("Unexpected PIM differences (game/player): ",
-                             toString(paste(unexpected$game_id, unexpected$player_id, sep = "/")))
-  if (nrow(diff)) message("Known player PIM differences in games ", toString(unique(diff$game_id)))
-  diff
+  new_games <- sort(unique(c(team_diff$game_id, unexpected$game_id)))
+  if (nrow(unexpected)) message("  New penalty differences (game/player): ",
+                                toString(paste(unexpected$game_id, unexpected$player_id, sep = "/")))
+  if (nrow(team_diff)) message("  New team penalty differences in games ", toString(unique(team_diff$game_id)))
+  list(known = semi_join(diff, known, by = names(known)), new_games = new_games)
+}
+
+# Were the saved models fitted with the model code that is here now? The key
+# ignores comments, blank lines and line endings.
+model_key <- function() {
+  files <- c("R/clean.R", "R/players.R", "R/teams.R", "R/xg.R", "R/projections.R", "R/projections_regression.R",
+             "R/elo.R", "R/game_odds.R", "R/game_regression.R", "R/bayes.R", "R/model_checks.R", "R/variables.R",
+             "fit_models.R")
+  lines <- unlist(lapply(files, \(f) c(f, trimws(readLines(f, warn = FALSE, encoding = "UTF-8")))))
+  lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
+  text <- c(lines, jsonlite::toJSON(settings, auto_unbox = TRUE, digits = 8))
+  digest::digest(enc2utf8(paste(text, collapse = "\n")), algo = "sha256", serialize = FALSE)
+}
+models_match <- function(path = "models/models.rds") {
+  file.exists(path) && identical(readRDS(path)$code_key, model_key())
 }
 
 check_data <- function(d, season, data_dir) {
-  pim <- check_penalties(d)
+  pim <- compare_penalties(d)
   now <- map(d, \(x) if ("season" %in% names(x)) filter(x, season == .env$season) else x)
   finals <- filter(now$schedule, final)
   missing <- setdiff(finals$game_id, now$events$game_id)
@@ -85,7 +104,9 @@ check_data <- function(d, season, data_dir) {
   results <- tribble(
     ~check, ~ok, ~detail,
     "Season has games", n_games > 0, paste(n_games, "games loaded"),
-    "No unexpected penalty differences", TRUE, paste(nrow(pim), "known player-game differences across all seasons"),
+    "Penalties match the box score", sum(pim$new_games %in% now$events$game_id) <= max(3, settings$max_penalty_share * n_games) &&
+      length(pim$new_games) <= max(3, settings$max_penalty_share * n_distinct(d$events$game_id)),
+      paste(length(pim$new_games), "games with new differences,", n_distinct(pim$known$game_id), "with known ones"),
     "Finished games are in the feed", length(missing) <= settings$max_missing_games,
       paste(length(missing), "finished games missing"),
     "Shots match the box score", shot_match >= 0.97,

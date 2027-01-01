@@ -3,6 +3,8 @@ import { h, s, fmt, card, select, choices, day, showTip, hideTip, table, plural,
 import { app, inSeason, team, to, seasonLabel } from '../data.js';
 import { teamList, badge, distinctColors } from '../theme.js';
 import { chart, niceTicks, shotName } from '../charts.js';
+import { loadRecord, pregame } from '../record.js';
+import { shareButton } from '../share.js';
 
 const how = (g) => (g.status === 'Final' ? 'Final' : g.status.replace('Final SO', 'Final, shootout').replace(/Final OT(\d?)/, (_, n) => (n ? `Final, ${n} overtimes` : 'Final, overtime')));
 
@@ -131,7 +133,8 @@ export function buildBox(list, g) {
 export async function renderOne({ ids: [id] }) {
   const g = (await inSeason('games.json')).find((x) => x.id === id);
   if (!g || !g.final) return { title: 'Game', view: [h('h1', null, 'No replay for this game'), h('p', { class: 'lead' }, g ? 'It has not been played yet.' : `It is not in ${seasonLabel(app.season)}.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: to('games') }, 'See all games'))] };
-  const events = (await inSeason(`games/${id}.json`)).filter((e) => e.t !== null);
+  const [all, record] = await Promise.all([inSeason(`games/${id}.json`), loadRecord()]);
+  const events = all.filter((e) => e.t !== null);
   const [away, home] = [team(g.away), team(g.home)];
   const [cAway, cHome] = distinctColors([away, home]);
   const color = (id_) => (id_ === g.home ? cHome : cAway);
@@ -338,7 +341,7 @@ export async function renderOne({ ids: [id] }) {
   return {
     title: `${away.city} at ${home.city}`,
     cleanup: () => { pause(); removeEventListener('keydown', onKey); },
-    view: [h('div', { class: 'titles' }, h('p', { class: 'soft' }, `${day(g.date, true)}. ${(g.venue || '').replace(' | ', ', ')}${g.type === 'playoffs' ? '. Playoffs' : ''}`), h('h1', null, `${away.city} at ${home.city}`)), board,
+    view: [h('div', { class: 'titles' }, h('p', { class: 'soft' }, `${day(g.date, true)}. ${(g.venue || '').replace(' | ', ', ')}${g.type === 'playoffs' ? '. Playoffs' : ''}`), h('h1', null, `${away.city} at ${home.city}`), pregame(record, g), shareButton(`${away.city} at ${home.city}`, 'game', id)), board,
       h('section', { class: 'card' },
         h('div', { class: 'head' },
           h('div', { class: 'btns' }, play, h('button', { type: 'button', class: 'btn', onclick: () => jump(-1) }, 'Previous goal'), h('button', { type: 'button', class: 'btn', onclick: () => jump(1) }, 'Next goal')),

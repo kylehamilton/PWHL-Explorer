@@ -6,6 +6,7 @@ import { COLS, RANKED, FAN_RANKS, groupName, posName, playerLink, teamLink, perc
 import { shotExplorer, goalsVsXg, trend } from '../charts.js';
 import { modelChecks } from '../model-checks.js';
 import { picked } from '../models.js';
+import { shareButton } from '../share.js';
 
 const last = (p) => p.name.split(' ').slice(1).join(' ') || p.name;
 
@@ -175,7 +176,7 @@ export async function render({ ids: [id] }) {
       picker,
       h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' },
         h('div', { class: 'profile' }, portrait(p, t), h('div', { class: 'titles' }, h('p', { class: 'soft' }, teamLink(p.team, true), `, ${posName(p.pos).toLowerCase()}`),
-          h('h1', null, p.name)), h('p', { class: 'lead' }, summary(p))), stats(headline)),
+          h('h1', null, p.name)), h('p', { class: 'lead' }, summary(p)), shareButton(p.name, 'player', p.id)), stats(headline)),
       h('div', { class: 'grid wide-narrow stretch' },
         card('Where she shoots', shotExplorer(more.shots, more.games)),
         h('div', { class: 'stack' }, ranks(p), isCurrent() ? projection(p) : null)),

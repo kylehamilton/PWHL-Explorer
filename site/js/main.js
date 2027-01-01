@@ -97,6 +97,7 @@ async function boot() {
     return;
   }
   recallOptions();
+  app.site = document.querySelector('meta[name="site-url"]')?.content || '';
   app.refresh = () => show(true);
   startOptions({ onLeaveMethods: () => { location.hash = 'league'; } });
   startSearch();

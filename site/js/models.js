@@ -77,7 +77,7 @@ export const MODELS = {
       about: (checks) => {
         const k = checks.settings, r = row(checks, 'playoffs', 'elo');
         return [`A Monte Carlo simulation plays every remaining game ${n(k.season_sims)} times. Elo sets each team\u2019s chance to win, ${pc(k.late_share)} of games go past regulation, and points follow the 3-2-1-0 system. Ratings update after every simulated game, so a team can get hot or cold.`,
-          `Playoff odds are the share of simulated seasons a team finishes in its conference\u2019s top four. Ties go to regulation wins, then all wins, then goal difference.${r ? ` On held-out standings its average miss is ${r.miss.toFixed(1)} points with 80% ranges covering ${pc(r.coverage)}.` : ''}`];
+          `Playoff odds are the share of simulated seasons a team finishes in its conference\u2019s top four. Ties go to regulation wins, then all wins, then goal difference.${r ? ` On held-out standings its average miss is ${r.miss.toFixed(1)} points with 80% ranges covering ${pc(r.coverage)}.` : ''} Each season then goes on through the playoffs to a champion. Those title odds cannot be graded yet, because there have been only three champions.`];
       } },
     { ending: '__sim2', id: 'ratings', name: 'Goal rating simulation',
       about: (checks) => {

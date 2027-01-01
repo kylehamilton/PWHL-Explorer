@@ -133,11 +133,13 @@ play_with_goal_model <- function(draws, late_share, n = settings$n_season_sims) 
   typical_rest <- draws$rest[use] * 4
   base <- draws$base[use] + typical_rest
   home <- draws$home[use]
-  attack <- draws$attack[use, ]
-  defense <- draws$defense[use, ]
-  function(h, a) {
-    lh <- exp(base + home + attack[, h] + defense[, a])
-    la <- exp(base + attack[, a] + defense[, h])
+  attack <- t(draws$attack[use, ])
+  defense <- t(draws$defense[use, ])
+  play <- function(h, a, on = TRUE) {
+    h <- team_cells(attack, h)
+    a <- team_cells(attack, a)
+    lh <- exp(base + home + attack[h] + defense[a])
+    la <- exp(base + attack[a] + defense[h])
     gh <- rpois(n, lh)
     ga <- rpois(n, la)
     late <- runif(n) < late_share
@@ -151,6 +153,8 @@ play_with_goal_model <- function(draws, late_share, n = settings$n_season_sims) 
     home_won <- if_else(late | gh == ga, runif(n) < 0.5, gh > ga)
     list(home = home_won, late = late, margin = if_else(late | gh == ga, if_else(home_won, 1, -1), gh - ga))
   }
+  # Defense is the effect on the opponent's goals, so lower is better.
+  structure(play, strength = \() attack - defense)
 }
 
 # Goals for and against per game on neutral ice against an average team.

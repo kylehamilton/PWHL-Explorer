@@ -7,6 +7,7 @@ import { app, forget, players } from '../site/js/data.js';
 import { gameClock } from '../site/js/ui.js';
 import { playoffStatus, remainingSOS } from '../site/js/schedule.js';
 import { MODELS } from '../site/js/models.js';
+import { grade, score } from '../site/js/record.js';
 
 const read = (path) => JSON.parse(readFileSync('site/data/' + path + '.json', 'utf8'));
 app.meta = read('meta');
@@ -191,6 +192,8 @@ test('unresolved qualification and a missing opponent rating', () => {
   const status = playoffStatus(rows, []);
   assert.equal(status.get(4).state, 'pending');
   assert.equal(status.get(5).state, 'pending');
+  const cup = playoffStatus(rows, [[1, 5], [2, 3]].map(([home, away]) => ({ type: 'playoffs', home, away })));
+  assert.deepEqual([cup.get(4).state, cup.get(5).state], ['eliminated', 'clinched']);
   const sos = remainingSOS(rows, [{ type: 'regular', home: 1, away: 6 }]);
   assert.deepEqual(sos.get(1), { left: 1, elo: 1500, net: null });
 });
@@ -226,4 +229,40 @@ test('search rejects stale responses, clears old results and retries a failed se
   dialog.children.at(-1).children.at(-1).click();
   await flush();
   assert.match(list.textContent, /Skater 2025/);
+});
+
+test('track record grades the favorite, home or away', () => {
+  const played = (id, home_score, away_score) => ({ id, final: true, date: '2027-01-02', home: 1, away: 2, home_score, away_score });
+  const list = [played(1, 3, 2), played(2, 3, 2), { id: 3, final: false }, played(4, 1, 2)];
+  const rows = grade([{ id: 1, saved: true, home_win: 0.6 }, { id: 2, saved: true, home_win: 0.4 }, { id: 3, saved: true, home_win: 0.7 }, { id: 4, saved: false, home_win: null }], list);
+  assert.deepEqual(rows.map((r) => [r.id, r.favorite, r.right]), [[1, 1, true], [2, 2, false]]);
+  const s = score(rows);
+  assert.ok(Math.abs(s.brier - (0.16 + 0.36) / 2) < 1e-9);
+  assert.ok(Math.abs(s.logLoss + (Math.log(0.6) + Math.log(0.4)) / 2) < 1e-9);
+});
+
+test('every finished game this season has graded odds under all four win models', () => {
+  const record = read(app.meta.season + '/record'), list = read(app.meta.season + '/games').filter((g) => g.final);
+  for (const { ending } of MODELS.win.options) {
+    const key = 'home_win' + ending;
+    const missing = list.filter((g) => !(record.find((r) => r.id === g.id)?.[key] > 0));
+    // A game can finish before its odds are saved if an update fails, but rarely.
+    assert.ok(missing.length <= Math.max(2, list.length * 0.05), `${key}: ${missing.map((g) => g.id)}`);
+  }
+});
+
+test('championship odds add up to one champion for every playoff model', () => {
+  const rows = read(app.meta.season + '/teams');
+  for (const { ending } of MODELS.playoffs.options) {
+    const total = (k) => rows.reduce((n, r) => n + (r[k + ending] ?? r[k]), 0);
+    assert.ok(Math.abs(total('title_odds') - 1) < 0.01);
+    assert.ok(Math.abs(total('final_odds') - 2) < 0.01);
+  }
+});
+
+test('magic numbers show only when a team is within reach', () => {
+  const rows = [30, 20, 15, 12, 10].map((points, i) => ({ id: i + 1, rank: i + 1, points }));
+  const left = (n) => Array.from({ length: n }, () => rows.map((r) => ({ type: 'regular', home: r.id, away: r.id % 5 + 1 }))).flat();
+  assert.equal(playoffStatus(rows, left(1)).get(5).near, true);
+  assert.equal(playoffStatus(rows, left(10)).get(5).near, false);
 });

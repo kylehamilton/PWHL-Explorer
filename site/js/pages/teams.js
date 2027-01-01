@@ -5,6 +5,7 @@ import { teamList, badge, distinctColors } from '../theme.js';
 import { COLS } from '../metrics.js';
 import { heatMap, heatKey, teamShotMap, shotKey, trend, intervals } from '../charts.js';
 import { remainingSOS, playoffStatus } from '../schedule.js';
+import { shareButton } from '../share.js';
 
 const record = (t) => `${t.rw}-${t.otw + t.sow}-${t.otl}-${t.rl}`;
 const place = (t) => (t.conference === 'League' ? `${ordinal(t.rank)} place` : `${ordinal(t.rank)} in the ${t.conference}`);
@@ -133,9 +134,10 @@ export async function renderOne({ ids: [id] }) {
 
   return {
     title: t.name, team: t, view: [
-      h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'titles', style: 'flex:1 1 320px' }, h('p', { class: 'soft' }, place(r)), h('h1', null, t.name), h('p', { class: 'lead' }, words)),
+      h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'titles', style: 'flex:1 1 320px' }, h('p', { class: 'soft' }, place(r)), h('h1', null, t.name), h('p', { class: 'lead' }, words), shareButton(t.name, 'team', t.id)),
         stats([['Points', r.points], ['Record', record(r)], ['Goals', `${r.gf}–${r.ga}`],
           ...(isCurrent() && !pending && r.playoff_odds != null ? [['Playoff odds', fmt.odds(r.playoff_odds)]] : []),
+          ...(isCurrent() && r.title_odds != null ? [['Walter Cup odds', fmt.odds(r.title_odds)]] : []),
           ...(sos?.elo ? [['Remaining SOS', fmt.n(sos.elo)]] : [])])),
       reg.length ? h('div', { class: 'grid wide-narrow' },
         card('Shots compared with average',
