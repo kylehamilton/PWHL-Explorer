@@ -38,9 +38,12 @@ message("Checking the data")
 checks <- check_data(d, season, live)
 
 message("Scoring shots and building tables")
-# Two copies of the data: one scored by each xG model.
-smooth <- d
-smooth$shots <- add_xg(d$shots, models$xg_smooth) |> balance_seasons()
+# One copy of the data for each of the other xG models.
+others <- map(set_names(models[c("xg_smooth", "xg_boost")], model_endings[c("xg_smooth", "xg_boost")]), \(m) {
+  copy <- d
+  copy$shots <- add_xg(d$shots, m) |> balance_seasons()
+  copy
+})
 d$shots <- add_xg(d$shots, models$xg) |> balance_seasons()
 games <- skater_games(d)
 seasons_tbl <- skater_seasons(games)
@@ -57,10 +60,9 @@ projections <- project_players(
   decay = models$projection$decay,
   drift = models$projection$drift
 )
-second_projections <- games |>
+snapshot <- games |>
   player_snapshot(d$schedule, d$birth_dates, season, max(games$date), models$projection$priors,
-                  models$projection$decay) |>
-  project_with_regression(team_left, models$projection$regression)
+                  models$projection$decay)
 
 message("Simulating the rest of the season")
 elo <- run_elo(margins, models$game$elo$K, models$game$elo$carry, until = season)
@@ -73,10 +75,18 @@ simulate <- \(play) simulate_season(table_now, d$schedule, season, play)
 strength <- tibble(team_id = teams$team_id, elo = unname(elo$rating), rating = unname(ratings$rating))
 extras <- list(
   projections = projections,
-  projections_2 = second_projections,
-  upcoming = win_odds(d$schedule, season, elo, ratings, inputs, models$game$regression),
+  projections_2 = project_with_regression(snapshot, team_left, models$projection$regression),
+  # The Bayesian models use draws saved by fit_models.R, so Stan is not needed here.
+  projections_3 = project_with_bayes(snapshot, team_left, models$bayes$rates, models$projection$regression$ice_sd),
+  shooters = models$bayes$shooters,
+  goalies = models$bayes$goalies,
+  strength = team_strength(models$bayes$goals),
+  upcoming = win_odds(d$schedule, season, elo, ratings, inputs, models$game$regression, models$bayes$goals,
+                      elo$late_share),
   odds = simulate(play_with_elo(elo)) |>
     add_model(simulate(play_with_ratings(ratings)), "team_id", model_endings[["playoffs_ratings"]]) |>
+    add_model(simulate(play_with_goal_model(models$bayes$goals, elo$late_share)), "team_id",
+              model_endings[["playoffs_bayes"]]) |>
     left_join(strength, by = "team_id")
 )
 
@@ -84,7 +94,7 @@ message("Writing files")
 staging <- paste0(live, "_new")
 unlink(staging, recursive = TRUE)
 dir.create(staging, recursive = TRUE)
-export_season(d, smooth, season, staging, extras)
+export_season(d, others, season, staging, extras)
 
 # Past seasons do not change, so reuse them unless this is a full rebuild.
 for (s in setdiff(unique(d$events$season), season)) {
@@ -93,7 +103,7 @@ for (s in setdiff(unique(d$events$season), season)) {
     file.copy(done, staging, recursive = TRUE)
   } else {
     message("  rebuilding ", season_label(s))
-    export_season(d, smooth, s, staging)
+    export_season(d, others, s, staging)
   }
 }
 export_meta(d, season, models, checks, staging)

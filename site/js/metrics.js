@@ -21,6 +21,9 @@ export const posName = (p) => POS[p] || p;
 export const playerLink = (p) => h('a', { class: 'who', href: to('player', p.id) }, badge(team(p.team)), p.name);
 export const teamLink = (id, full) => h('a', { class: 'who', href: to('team', id) }, badge(team(id)), full ? team(id).name : team(id).city);
 
+// "a 72%" or "an 84%", so the sentence reads properly.
+export const percentLikely = (v) => { const n = Math.min(99, Math.max(1, Math.round(v * 100))); return `${n === 8 || n === 11 || n === 18 || (n >= 80 && n < 90) ? 'an' : 'a'} ${n}%`; };
+
 const perMinute = (p, k) => (60 * p[k]) / p.minutes;
 export const COLS = {
   name: { key: 'name', label: 'Player', name: true, cell: playerLink },

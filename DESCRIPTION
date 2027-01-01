@@ -1,15 +1,20 @@
 Package: pwhlsite
 Title: Daily Data Update for a PWHL Statistics Website
-Version: 0.3.0
+Version: 0.4.0
 Description: Lists the packages the update needs, so GitHub Actions can install them.
 Depends: R (>= 4.2)
 Imports:
+    brms,
     dplyr (>= 1.1.0),
     fastRhockey (>= 1.0.0),
     glmnet,
     jsonlite,
     mgcv,
+    pkgbuild,
+    posterior,
     purrr (>= 1.0.0),
+    rstan,
     stringr,
     tibble,
-    tidyr
+    tidyr,
+    xgboost (>= 3.0.0)

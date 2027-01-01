@@ -2,7 +2,8 @@
 import { h, fmt, table, card, stats, day, csvButton, tip, select } from '../ui.js';
 import { app, inSeason, load, team, to, seasonLabel } from '../data.js';
 import { playerLink, teamLink } from '../metrics.js';
-import { shotExplorer } from '../charts.js';
+import { shotExplorer, intervals } from '../charts.js';
+import { percentLikely } from '../metrics.js';
 import { badge, portrait } from '../theme.js';
 
 const LEVEL = { low: 'Low danger', medium: 'Medium danger', high: 'High danger' };
@@ -12,6 +13,8 @@ const COLS = [
   { key: 'minutes', label: 'Min', long: 'Minutes', fmt: fmt.n }, { key: 'shots_against', label: 'SA', long: 'Shots against' }, { key: 'saves', label: 'SV', long: 'Saves' }, { key: 'save_pct', label: 'SV%', long: 'Save percentage', fmt: fmt.sv },
   { key: 'gaa', label: 'GAA', long: 'Goals against per 60 minutes', fmt: fmt.d2 }, { key: 'xg_against', label: 'xGA', long: 'Expected goals against', fmt: fmt.d1 }, { key: 'saved_above_xg', label: 'GSAx', long: 'Goals saved above expected', fmt: fmt.sign }];
 
+const average = (list) => list.find((g) => g.talent).talent.average;
+
 export async function render() {
   const list = await inSeason('goalies.json');
   const top = Math.max(...list.map((g) => Math.abs(g.saved_above_xg ?? 0)), 1);
@@ -20,14 +23,18 @@ export async function render() {
   const bar = (g) => {
     const v = g.saved_above_xg, w = (50 * Math.abs(v)) / top;
     return tip(h('li', { style: 'grid-template-columns:minmax(0,11em) minmax(0,1fr) 3.4em;align-items:center' }, link(g),
-      h('div', { style: 'position:relative;height:14px', 'aria-hidden': 'true' }, h('span', { style: 'position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--control)' }),
+      h('div', { class: 'lane', style: 'position:relative;height:14px', 'aria-hidden': 'true' }, h('span', { style: 'position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--control)' }),
         h('i', { style: `position:absolute;top:0;height:14px;width:${w}%;${v >= 0 ? 'left:50%;border-radius:0 4px 4px 0;background:var(--cool)' : `left:${50 - w}%;border-radius:4px 0 0 4px;background:var(--warm)`}` })),
       h('b', { class: 'num', style: 'text-align:right' }, fmt.sign(v))), g.name, [`${fmt.sign(v)} goals saved above expected`, `${g.gp} games, ${fmt.sv(g.save_pct)} save percentage`]);
   };
   return {
     title: 'Goalies', view: [
       h('div', { class: 'titles' }, h('h1', null, 'Goalies'), h('p', { class: 'lead' }, 'Goals saved compares each goalie with an average one facing the same shots. Above zero is better.')),
-      card('Goals saved above expected', h('ul', { class: 'leaders' }, ranked.map(bar)), h('p', { class: 'soft small' }, 'Empty-net goals are left out.')),
+      card('Goals saved above expected', h('ul', { class: 'leaders diverge' }, ranked.map(bar)), h('p', { class: 'soft small' }, 'Empty-net goals are left out.')),
+      app.analyst && list.some((g) => g.talent) ? card('Estimated true save percentage', h('p', { class: 'prose' }, 'What each goalie would stop on the league\u2019s usual mix of shots, from a Bayesian model of every shot since 2023-24. It allows for shot difficulty, the shooter and the team in front of her. Goalies who have faced few shots stay close to average.'),
+        intervals(list.filter((g) => g.talent).sort((a, b) => b.talent.rate - a.talent.rate).map((g) => ({ name: g.name, cell: link(g), mid: g.talent.rate, low: g.talent.low, high: g.talent.high, note: `${fmt.n(g.talent.shots)} shots faced since 2023-24` })),
+          { format: fmt.sv, ref: average(list), refLabel: 'the league average', label: 'Estimated true save percentage by goalie' }),
+        h('p', { class: 'soft small' }, 'The ranges overlap a lot. Differences between PWHL goalies are small next to luck, so treat this order as loose.')) : null,
       card(`All goalies, ${seasonLabel(app.season)}`, table({ cols, rows: list, sort: 'saved_above_xg', caption: 'Regular season' }), h('div', null, csvButton(`pwhl-goalies-${app.season}`, COLS, list)))
     ]
   };
@@ -58,6 +65,9 @@ export async function renderOne({ ids: [id] }) {
           danger.map((d) => h('div', { class: 'meter' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, LEVEL[d.level]), h('span', null, d.shots ? `Stopped ${fmt.pct(d.rate)} of ${d.shots}` : 'No shots')),
             h('div', { class: 'bar', 'aria-hidden': 'true', style: 'position:relative' }, h('i', { style: `width:${100 * (d.rate ?? 0)}%` }), h('span', { style: `position:absolute;left:${100 * d.league}%;top:-4px;height:18px;width:3px;background:var(--ink);box-shadow:0 0 0 1px var(--card)` })),
             h('span', { class: 'soft small' }, `League average ${fmt.pct(d.league)}`)))),
+        app.analyst && g.talent ? card('Estimated true save percentage', h('p', null, h('b', { style: 'font:700 40px/1 var(--head)' }, fmt.sv(g.talent.rate)), ` on the league\u2019s usual shots, against ${fmt.sv(g.talent.average)} for an average goalie.`),
+          h('p', null, `80% credible interval: ${fmt.sv(g.talent.low)} to ${fmt.sv(g.talent.high)}. There is ${percentLikely(g.talent.above_average)} chance she is better than average.`),
+          h('p', { class: 'soft small' }, `A Bayesian estimate from ${fmt.n(g.talent.shots)} shots since 2023-24, after allowing for shot difficulty, shooters and team defense.`)) : null,
         card('Game log', table({ cols, rows: more.games, sort: 'date', limit: 8 }), h('div', null, csvButton(`${g.name.replace(/\W+/g, '-').toLowerCase()}-${app.season}`, cols, more.games)))))]
   };
 }

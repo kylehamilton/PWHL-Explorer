@@ -10,6 +10,11 @@ package_uses <- c(
   fastRhockey = "Downloads the league\u2019s play-by-play, box scores and schedule",
   glmnet = "Penalized regressions for xG, projections and win odds",
   mgcv = "The additive xG model",
+  xgboost = "The boosted-tree xG model",
+  brms = "The Bayesian models of team goals, scoring and talent",
+  rstan = "Runs Stan, the sampler behind the Bayesian models",
+  posterior = "Checks that the sampler converged",
+  pkgbuild = "Checks for the compiler that Stan needs",
   jsonlite = "Writes the files this website reads"
 )
 
@@ -19,10 +24,13 @@ packages_used <- function(files = c(list.files("R", full.names = TRUE), "update.
   code <- code[!grepl("^\\s*#", code)]
   found <- c(str_match_all(code, "library\\((\\w+)\\)") |> map(\(m) m[, 2]) |> unlist(),
              str_match_all(code, "\\b([A-Za-z][\\w.]*)::") |> map(\(m) m[, 2]) |> unlist())
-  sort(setdiff(unique(found), c("base", "stats", "utils")))
+  sort(setdiff(unique(found), c("base", "stats", "utils", "parallel", bayes_packages)))
 }
 
-cite_packages <- function(packages = packages_used()) {
+# Only the weekly script loads these, so their versions are saved with its results.
+bayes_packages <- c("brms", "rstan", "posterior", "pkgbuild")
+
+cite_packages <- function(packages = c("R", packages_used())) {
   one <- function(name) {
     base <- name == "R"
     pkg <- if (base) "base" else name
@@ -49,5 +57,5 @@ cite_packages <- function(packages = packages_used()) {
       bibtex = paste(map2_chr(entries, keys, bib), collapse = "\n\n")
     )
   }
-  map(c("R", packages), one) |> list_rbind()
+  map(packages, one) |> list_rbind()
 }

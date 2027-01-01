@@ -1,9 +1,10 @@
 # Step 4: expected goals, the chance that a shot on goal goes in.
 #
-# Two models are fitted. The website uses the first unless a visitor picks the
-# second in the Options menu:
-#   ridge  - penalized logistic regression, saved as plain coefficients
-#   smooth - additive model (mgcv) with a curved surface over the rink
+# Three models are fitted. The website uses the first unless a visitor picks
+# another in the Options menu:
+#   ridge   - penalized logistic regression, saved as plain coefficients
+#   smooth  - additive model (mgcv) with a curved surface over the rink
+#   boosted - gradient-boosted trees (xgboost)
 
 shot_types <- c("Default", "Backhand", "Slap", "Snap", "Tip", "Wrist")
 
@@ -51,10 +52,54 @@ fit_xg_smooth <- function(shots) {
   fit
 }
 
+# The additive model many public xG write-ups start from: distance crossed with
+# angle, plus the score. Tested for comparison, and not used on the site.
+fit_xg_textbook <- function(shots) {
+  mgcv::bam(
+    goal ~ te(distance, angle) + shot_type + strength + rebound + quick + lead,
+    family = binomial(), method = "fREML", data = xg_inputs(filter(shots, !empty_net))
+  )
+}
+
+boost_matrix <- function(shots) {
+  x <- xg_inputs(shots)
+  numbers <- x |>
+    transmute(distance, angle, from_center, x_att, rebound, side_change, quick, puck_speed,
+              gap = pmin(coalesce(gap, 60), 60), lead, home = as.integer(is_home)) |>
+    as.matrix()
+  cbind(numbers, model.matrix(~ shot_type + strength, x)[, -1])
+}
+
+# Settings are picked by five-fold cross-validation from a random set.
+fit_xg_boost <- function(shots) {
+  train <- filter(shots, !empty_net)
+  data <- xgboost::xgb.DMatrix(boost_matrix(train), label = as.integer(train$is_goal))
+  set.seed(7)
+  grid <- expand_grid(max_depth = 2:5, learning_rate = c(0.02, 0.05), min_child_weight = c(5, 20, 60),
+                      gamma = c(0, 1), subsample = c(0.6, 0.8)) |>
+    slice_sample(n = 24)
+  tried <- pmap(grid, \(...) {
+    params <- c(list(...), objective = "binary:logistic", eval_metric = "logloss", colsample_bytree = 0.7, nthread = 2)
+    set.seed(settings$seed)
+    cv <- xgboost::xgb.cv(params = params, data = data, nrounds = 1000, nfold = 5,
+                          early_stopping_rounds = 30, verbose = 0)
+    loss <- cv$evaluation_log$test_logloss_mean
+    list(params = params, trees = which.min(loss), loss = min(loss))
+  })
+  best <- tried[[which.min(map_dbl(tried, "loss"))]]
+  set.seed(settings$seed)
+  fit <- xgboost::xgb.train(params = best$params, data = data, nrounds = best$trees, verbose = 0)
+  structure(list(raw = xgboost::xgb.save.raw(fit), trees = best$trees, depth = best$params$max_depth,
+                 rate = best$params$learning_rate), class = "boosted_xg")
+}
+
 # Empty-net shots get no xG: there is no goalie to beat.
 add_xg <- function(shots, model) {
   eta <- if (inherits(model, "gam")) {
     as.vector(mgcv::predict.gam(model, xg_inputs(shots), type = "link"))
+  } else if (inherits(model, "boosted_xg")) {
+    fit <- xgboost::xgb.load.raw(model$raw)
+    qlogis(as.vector(predict(fit, xgboost::xgb.DMatrix(boost_matrix(shots)))))
   } else {
     as.vector(xg_matrix(shots) %*% model$coef)
   }
@@ -69,6 +114,13 @@ balance_seasons <- function(shots) {
     xg = xg * (sum(is_goal & !empty_net) + 200) / (sum(xg, na.rm = TRUE) + 200),
     .by = season
   )
+}
+
+# Average precision, the area under the precision-recall curve. Random guessing
+# scores the goal rate, about 0.08.
+pr_auc <- function(y, p) {
+  y <- y[order(-p)]
+  sum(cumsum(y) / seq_along(y) * y) / sum(y)
 }
 
 score_predictions <- function(y, p) {

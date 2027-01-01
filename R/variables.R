@@ -4,15 +4,18 @@
 xg_variables <- tribble(
   ~id,           ~label,                 ~unit,      ~used_by, ~why,
   "distance",    "Distance",             "ft",       "both",   "The strongest predictor. Enters as distance and log distance, because the first few feet matter most.",
-  "angle",       "Angle",                "degrees",  "ridge",  "Sharp angles leave less net to shoot at. Squared and crossed with distance, since angle matters more up close.",
-  "x_att",       "Distance up ice",      "ft",       "smooth", "One axis of the smooth rink surface. The goal line is at 89.",
-  "from_center", "Distance off center",  "ft",       "smooth", "The other axis. Left and right are pooled to halve the noise.",
+  "angle",       "Angle",                "degrees",  "ridge, boosted, textbook",  "Sharp angles leave less net to shoot at. Squared and crossed with distance, since angle matters more up close.",
+  "x_att",       "Distance up ice",      "ft",       "smooth, boosted", "One axis of the smooth rink surface. The goal line is at 89.",
+  "from_center", "Distance off center",  "ft",       "smooth, boosted", "The other axis. Left and right are pooled to halve the noise.",
   "shot_type",   "Shot type",            "",         "both",   "Tips, slap shots and backhands beat goalies at different rates from the same spot.",
   "rebound",     "Rebound",              "",         "both",   "A shot within 3 seconds of a teammate\u2019s shot. The goalie is often out of position.",
   "side_change", "Rebound across the net", "",       "both",   "A rebound shot from the other side of the rink, which makes the goalie move. Added in the December 2026 review.",
   "quick",       "Quick shot",           "",         "both",   "Within 4 seconds of any other event. Stands in for rushes and turnovers, which the feed does not record.",
   "puck_speed",  "Puck speed",           "ft/s",     "both",   "Distance from the last event divided by the time since. Another stand-in for rushes. Added in the December 2026 review.",
-  "strength",    "Strength",             "",         "both",   "Power plays give shooters more time and space."
+  "strength",    "Strength",             "",         "both",   "Power plays give shooters more time and space.",
+  "lead",        "Score differential",   "goals",    "boosted", "Goals ahead or behind when the shot was taken, capped at three. Play changes when a team is chasing or protecting a lead.",
+  "gap",         "Time since the last event", "seconds", "boosted", "Lets the trees find their own cutoffs for rebounds and quick shots. Capped at 60.",
+  "home",        "Home team",            "",         "boosted", "Home ice, and any difference in how home shots are recorded."
 )
 
 projection_variables <- tribble(
@@ -27,14 +30,15 @@ projection_variables <- tribble(
   "ice_change",  "Recent change in ice time", "ratio",     "regression", "Last five games against her season average. Catches promotions and demotions.",
   "pp_share",    "Power-play share of xG",  "",            "regression", "Power-play scoring depends on her role, which can change.",
   "team_goals",  "Team goals per game",     "",            "regression", "Better teammates create more points. Pulled toward the league average.",
-  "age",         "Age",                     "years",       "regression", "Allows for growth and decline."
+  "age",         "Age",                     "years",       "regression, bayes", "Allows for growth and decline. The Bayesian model fits a curve.",
+  "rookie",      "Rookie",                  "",            "bayes",  "First PWHL season. Sets where a newcomer starts before she has results of her own. Nobody counts as a rookie in 2023-24, when everyone was new."
 )
 
 win_variables <- tribble(
   ~id,             ~label,                  ~unit,     ~used_by,             ~why,
   "elo_gap",       "Elo gap",               "points",  "elo",                "The home team\u2019s rating minus the visitor\u2019s. A gap of 100 means about a 64% chance on neutral ice.",
   "goal_margin",   "Goal margin",           "goals",   "elo, ratings",       "Sets how far ratings move after a game. In Elo, bigger wins count for more, but by less and less.",
-  "decided",       "How the game ended",    "",        "elo, ratings",       "Overtime is close to a coin flip, so an overtime win counts as 0.6 of a win in Elo.",
+  "decided",       "How the game ended",    "",        "elo, ratings, bayes", "Overtime is close to a coin flip, so an overtime win counts as 0.6 of a win in Elo.",
   "xg_margin",     "xG margin",             "goals",   "ratings",            "Steadies the goal margin, which is mostly luck in one game.",
   "rating_gap",    "Goal rating gap",       "goals",   "ratings, regression", "Overall team strength, in goals per game.",
   "shot_margin",   "Shot margin",           "shots",   "regression",         "Who controls play, apart from finishing.",
@@ -44,9 +48,11 @@ win_variables <- tribble(
   "faceoffs",      "Faceoff percentage",    "points",  "regression",         "Possession off the draw.",
   "form",          "Recent goal margin",    "goals",   "regression",         "Last five games, in case form matters beyond the season to date.",
   "lineup",        "Lineup strength",       "points",  "regression",         "Expected points from the skaters who dressed. Catches injuries and absences.",
-  "rest",          "Rest",                  "days",    "regression",         "Days since the last game, up to seven.",
+  "rest",          "Rest",                  "days",    "regression, bayes",  "Days since the last game, up to seven.",
   "travel",        "Travel",                "1,000 km", "regression",        "Distance from the last game\u2019s city.",
-  "neutral",       "Neutral site",          "",        "regression",         "More than 100 km from the home team\u2019s base, where home ice may be worth less."
+  "neutral",       "Neutral site",          "",        "regression",         "More than 100 km from the home team\u2019s base, where home ice may be worth less.",
+  "reg_goals",     "Goals in regulation",   "goals",   "bayes",              "What the Bayesian model predicts for each side. Overtime is left out because it is three on three.",
+  "home_side",     "Home ice",              "",        "bayes",              "Home teams score more. The other models measure home ice from results, not as a variable."
 )
 
 playoff_variables <- tribble(
@@ -55,6 +61,7 @@ playoff_variables <- tribble(
   "games_left",   "Games left",          "",        "both",         "More games mean more room to move.",
   "elo",          "Elo rating",          "",        "elo",          "Sets each team\u2019s chance in every remaining game, and keeps moving during the simulation.",
   "rating",       "Goal rating",         "goals",   "ratings",      "The same job in the second model. Drawn at random within its margin of error for each simulated season.",
+  "strength",     "Team strength",       "goals",    "bayes",        "Goals for minus goals against per game, against an average team. Each simulated season draws its own attack and defense.",
   "home_edge",    "Home edge, by season", "",       "both",         "Share of games the home team won. The remaining schedule is not balanced.",
   "decided",      "How the game ended",  "",        "both",         "Overtime decides whether the loser gets a point."
 )
@@ -92,39 +99,40 @@ describe_xg <- function(shots) {
     distance = x$distance, angle = x$angle, x_att = x$x_att, from_center = x$from_center,
     shot_type = fct_label(x$shot_type, c(Default = "Not given")),
     rebound = yes_no(x$rebound), side_change = yes_no(x$side_change), quick = yes_no(x$quick),
-    puck_speed = x$puck_speed,
+    puck_speed = x$puck_speed, lead = x$lead, gap = pmin(coalesce(x$gap, 60), 60), home = yes_no(x$is_home),
     strength = fct_label(x$strength, c(ev = "Even strength", pp = "Power play", sh = "Short-handed"))
   )
   summarise_variables(xg_variables, columns)
 }
 fct_label <- function(x, names) factor(recode(as.character(x), !!!names), recode(levels(x), !!!names))
 
-describe_projections <- function(snapshots) {
+describe_projections <- function(snapshots, seasons_tbl) {
   # One row per player and season, a quarter of the way in.
-  s <- filter(snapshots, share == 0.25)
+  first <- summarise(seasons_tbl, first = min(season), .by = player_id)
+  s <- filter(snapshots, share == 0.25) |> left_join(first, by = "player_id")
   columns <- list(
     goals_60 = exp(s$log_goals), assists_60 = exp(s$log_assists), ice_time = s$ice_time, played = s$played,
     position = factor(if_else(s$defense == 1, "Defender", "Forward"), c("Forward", "Defender")),
     xg_rate = s$xg_rate, shot_rate = s$shot_rate, ice_change = exp(s$ice_trend), pp_share = s$pp_share,
-    team_goals = s$team_goals, age = s$age
+    team_goals = s$team_goals, age = s$age, rookie = yes_no(s$season == s$first & s$season > first_season)
   )
   summarise_variables(projection_variables, columns)
 }
 
-describe_games <- function(margins, elo_games, table) {
+describe_games <- function(margins, elo_games, table, team_goals) {
   end <- factor(str_to_title(margins$decided), c("Regulation", "Overtime", "Shootout"))
   played <- filter(table, played == 1)
   columns <- c(
     list(elo_gap = elo_games$gap, goal_margin = margins$goal_margin, decided = end, xg_margin = margins$xg_margin),
-    as.list(played[setdiff(game_inputs, "neutral")]), list(neutral = yes_no(played$neutral))
+    as.list(played[setdiff(game_inputs, "neutral")]), list(neutral = yes_no(played$neutral), reg_goals = team_goals$goals, home_side = yes_no(team_goals$home))
   )
   summarise_variables(win_variables, columns)
 }
 
-describe_playoffs <- function(table_now, left, elo, ratings, margins) {
+describe_playoffs <- function(table_now, left, elo, ratings, margins, strength) {
   columns <- list(
     points = table_now$points, games_left = left$games_left[match(table_now$team_id, left$team_id)],
-    elo = unname(elo$rating), rating = unname(ratings$rating),
+    elo = unname(elo$rating), rating = unname(ratings$rating), strength = strength$net,
     home_edge = margins |> summarise(p = mean(home_win), .by = season) |> pull(p),
     decided = factor(str_to_title(margins$decided), c("Regulation", "Overtime", "Shootout"))
   )
@@ -136,20 +144,11 @@ describe_playoffs <- function(table_now, left, elo, ratings, margins) {
 # Each one is added by itself to the default model. Effects are per standard
 # deviation, or yes against no.
 test_xg_variables <- function(d) {
-  goals <- d$events |>
-    filter(event == "goal") |>
-    distinct(game_id, seconds, scorer = team_id)
-  lead <- d$shots |>
-    select(row, game_id, seconds, team_id) |>
-    left_join(goals, by = "game_id", suffix = c("", "_goal"), relationship = "many-to-many") |>
-    summarise(lead = sum(seconds_goal < seconds & scorer == team_id, na.rm = TRUE) -
-                sum(seconds_goal < seconds & scorer != team_id, na.rm = TRUE), .by = row)
   shots <- d$shots |>
     filter(!empty_net) |>
-    left_join(lead, by = "row") |>
     left_join(select(d$skaters, game_id, player_id, position, pos_group), by = c("game_id", "player_id")) |>
     mutate(
-      lead = pmax(pmin(lead, 3), -3), late = as.integer(period >= 3),
+      late = as.integer(period >= 3),
       home = as.integer(is_home), defender = as.integer(coalesce(pos_group, "F") == "D"),
       off_wing = as.integer(coalesce((position %in% c("LW", "LD") & y_att < 0) |
                                        (position %in% c("RW", "RD") & y_att > 0), FALSE)),
@@ -192,7 +191,7 @@ test_projection_variables <- function(snapshots) {
   s <- filter(snapshots, share == 0.25, minutes > 0)
   known <- glm(points ~ log_goals + log_assists + offset(log(minutes / 60)), quasipoisson, s)
   projection_variables |>
-    filter(used_by == "regression" | id == "ice_time") |>
+    filter(str_detect(used_by, "regression") | id == "ice_time") |>
     transmute(id, label, used = TRUE) |>
     mutate(map(id, \(v) {
       column <- if (v == "ice_change") "ice_trend" else v

@@ -14,6 +14,9 @@ team_results <- function(d) {
     summarise(shots = n(), xg = sum(xg, na.rm = TRUE),
               pp_xg = sum(xg[strength == "pp"], na.rm = TRUE), .by = c(game_id, team_id))
   box <- select(d$team_box, -season)
+  last_goal <- d$events |>
+    filter(event == "goal") |>
+    summarise(end = max(seconds, na.rm = TRUE) / 60, .by = game_id)
 
   sides |>
     left_join(shots, by = c("game_id", "team_id")) |>
@@ -37,6 +40,11 @@ team_results <- function(d) {
         .default = 0L
       )
     ) |>
+    # Game length, for rates per 60 minutes.
+    left_join(last_goal, by = "game_id") |>
+    mutate(minutes = case_when(decided == "regulation" ~ 60, decided == "shootout" ~ 65,
+                               .default = pmin(pmax(coalesce(end, 62), 60), 65))) |>
+    select(-end) |>
     arrange(date, game_id)
 }
 
@@ -60,7 +68,7 @@ standings <- function(results) {
       rl = sum(!won & decided == "regulation"),
       points = sum(points),
       across(c(gf, ga, shots, shots_against, xg, xga, pp_goals, pp_chances, pk_goals, pk_chances,
-               faceoff_wins, faceoff_attempts), \(v) sum(v, na.rm = TRUE)),
+               faceoff_wins, faceoff_attempts, minutes), \(v) sum(v, na.rm = TRUE)),
       last_five = str_c(if_else(tail(won, 5), "W", if_else(tail(decided, 5) == "regulation", "L", "O")), collapse = ""),
       .by = c(season, team_id)
     ) |>

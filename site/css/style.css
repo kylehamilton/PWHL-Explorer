@@ -211,6 +211,11 @@ a.game:hover{box-shadow:0 0 0 2px var(--ink);color:var(--ink)}
 .range .mid{position:absolute;top:2px;width:4px;height:18px;border-radius:2px;margin-left:-2px;background:var(--solid)}
 .glossary{display:grid;grid-template-columns:minmax(0,14em) minmax(0,1fr);gap:10px 24px}
 .glossary dt{font-weight:600}
+.intervals{list-style:none;padding:0;display:flex;flex-direction:column;gap:4px}
+.intervals li{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 4em;gap:4px 12px;align-items:center;position:relative}
+.intervals b{font-weight:600;text-align:right}
+.range .ref{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--control)}
+.formula{font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;background:var(--ice);border-radius:4px;padding:10px 12px}
 .model{display:flex;flex-direction:column;gap:6px;max-width:62em}
 .prose{max-width:62em}
 .spark{display:block;width:132px;height:36px}
@@ -218,6 +223,8 @@ a.game:hover{box-shadow:0 0 0 2px var(--ink);color:var(--ink)}
 .cites li{display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
 .bib{width:100%;min-height:280px;border:1px solid var(--control);border-radius:4px;background:var(--ice);color:var(--ink);padding:10px;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
 @media(max-width:600px){
+  .intervals{gap:12px}.intervals li,.diverge li{grid-template-columns:minmax(0,1fr) auto!important}
+  .intervals .range,.diverge .lane{grid-row:2;grid-column:1/-1}
   .profile{gap:10px 14px}.profile .lead{grid-column:1/-1}
   .portrait{grid-row:1;width:88px;height:88px;font-size:46px}
   .top-row{padding:6px 16px;gap:0 10px}

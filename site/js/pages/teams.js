@@ -3,7 +3,7 @@ import { h, fmt, table, card, stats, day, dataTable, ordinal, choices } from '..
 import { app, inSeason, players, team, to, isCurrent, seasonLabel } from '../data.js';
 import { teamList, badge } from '../theme.js';
 import { COLS } from '../metrics.js';
-import { heatMap, heatKey, trend } from '../charts.js';
+import { heatMap, heatKey, trend, intervals } from '../charts.js';
 
 const record = (t) => `${t.rw}-${t.otw + t.sow}-${t.otl}-${t.rl}`;
 const place = (t) => (t.conference === 'League' ? `${ordinal(t.rank)} place` : `${ordinal(t.rank)} in the ${t.conference}`);
@@ -11,16 +11,28 @@ const place = (t) => (t.conference === 'League' ? `${ordinal(t.rank)} place` : `
 export async function render() {
   const rows = await inSeason('teams.json');
   const by = new Map(rows.map((r) => [r.id, r]));
+  const strengthPick = () => {
+    const box = h('div');
+    const draw = (k) => {
+      const list = rows.map((r) => ({ name: team(r.id).name, cell: h('a', { class: 'who', href: to('team', r.id) }, badge(team(r.id)), team(r.id).city), mid: r.strength[k], low: r.strength[k + '_low'], high: r.strength[k + '_high'], note: `${Math.round(r.strength.above_average * 100)}% chance of being above average overall` }));
+      list.sort((a, b) => (k === 'against' ? a.mid - b.mid : b.mid - a.mid));
+      const ref = k === 'net' ? 0 : list.reduce((a, b) => a + b.mid, 0) / list.length;
+      box.replaceChildren(intervals(list, { format: k === 'net' ? (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v) : fmt.d2, ref, refLabel: 'an average team', label: 'Estimated team strength' }));
+    };
+    draw('net');
+    return h('div', { class: 'stack', style: 'gap:14px' }, choices('Strength', [['net', 'Overall'], ['for', 'Attack'], ['against', 'Defense']], 'net', draw), box);
+  };
   return { title: 'Teams', view: [
     h('div', { class: 'titles' }, h('h1', null, 'Teams'), h('p', { class: 'lead' }, 'Records show regulation wins, overtime wins, overtime losses and regulation losses.')),
     h('div', { class: 'teams-grid' }, teamList().filter((t) => by.has(t.id)).map((t) => { const r = by.get(t.id); return h('a', { class: 'team-card', href: to('team', t.id) },
       h('h3', { style: `background:${t.dark};box-shadow:inset 0 -5px 0 ${t.pop}` }, t.name), h('p', null, h('b', null, `${r.points} points`), `, ${place(r)}`, h('br'), `${record(r)}, ${r.gf} goals for and ${r.ga} against`)); })),
+    app.analyst && rows.some((r) => r.strength) ? card('Estimated team strength', h('p', { class: 'prose' }, 'Goals for minus goals against per game, in regulation on neutral ice against an average team. It comes from a Bayesian model of every score since 2023-24, and expansion teams start at average.'), strengthPick()) : null,
     app.analyst ? card('Team numbers', table({ caption: 'Regular season', sort: 'points', rows, cols: [
       { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).name, cell: (r) => h('a', { class: 'who', href: to('team', r.id) }, badge(team(r.id)), team(r.id).city) }, { key: 'gp', label: 'GP', long: 'Games played' }, { key: 'points', label: 'Pts', long: 'Points' },
       { key: 'gfg', label: 'GF/GP', long: 'Goals for per game', get: (r) => r.gf / r.gp, fmt: fmt.d2 }, { key: 'gag', label: 'GA/GP', long: 'Goals against per game', get: (r) => r.ga / r.gp, fmt: fmt.d2 },
-      { key: 'xgf', label: 'xGF/GP', long: 'Expected goals for per game', get: (r) => r.xg / r.gp, fmt: fmt.d2 }, { key: 'xga2', label: 'xGA/GP', long: 'Expected goals against per game', get: (r) => r.xga / r.gp, fmt: fmt.d2 }, { key: 'xg_share', label: 'xG%', long: 'Share of expected goals', fmt: fmt.pct },
+      { key: 'xgf', label: 'xGF/60', long: 'Expected goals for per 60 minutes', get: (r) => (60 * r.xg) / r.minutes, fmt: fmt.d2 }, { key: 'xga2', label: 'xGA/60', long: 'Expected goals against per 60 minutes', get: (r) => (60 * r.xga) / r.minutes, fmt: fmt.d2 }, { key: 'xgd', label: 'xGD', long: 'Expected goal difference', get: (r) => r.xg - r.xga, fmt: fmt.sign }, { key: 'xg_share', label: 'xGF%', long: 'Share of expected goals', fmt: fmt.pct },
       { key: 'pp_pct', label: 'PP%', long: 'Power-play percentage', fmt: fmt.pct }, { key: 'pk_pct', label: 'PK%', long: 'Penalty-kill percentage', fmt: fmt.pct }, { key: 'faceoff_pct', label: 'FO%', long: 'Faceoff win percentage', fmt: fmt.pct },
-      ...(isCurrent() ? [{ key: 'elo', label: 'Elo', long: 'Elo rating, 1500 is average', fmt: fmt.n }, { key: 'rating', label: 'Goal rating', long: 'Goals better than average per game', fmt: (v) => (v > 0 ? '+' : '') + fmt.d2(v) }] : [])] })) : null
+      ...(isCurrent() ? [{ key: 'elo', label: 'Elo', long: 'Elo rating, 1500 is average', fmt: fmt.n }, { key: 'rating', label: 'Goal rating', long: 'Goals better than average per game', fmt: (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v) }] : [])] })) : null
   ] };
 }
 

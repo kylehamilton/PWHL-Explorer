@@ -5,17 +5,21 @@ import { app, load, seasonLabel } from '../data.js';
 import { modelChecks } from '../model-checks.js';
 import { MODELS } from '../models.js';
 import { modelSelect } from '../options.js';
-import { spark } from '../charts.js';
+import { spark, plot } from '../charts.js';
 
 const TERMS = [
   ['Expected goals (xG)', 'The chance that a shot on goal scores, from its location, type, what happened just before it, and whether it is a power play. Add up a player\u2019s shots and you get the goals an average shooter would have.'],
-  ['Goals above xG', 'Goals minus expected goals, without empty-net goals. Well above zero means great finishing, good luck, or both.'],
-  ['Goals saved above expected', 'Expected goals against, minus goals allowed. Zero is an average goalie facing the same shots.'],
+  ['Goals above xG (GAE)', 'Goals minus expected goals, without empty-net goals. Well above zero means great finishing, good luck, or both.'],
+  ['Goals saved above expected (GSAx)', 'Expected goals against, minus goals allowed. Zero is an average goalie facing the same shots.'],
+  ['xGF, xGA, xGD and xGF%', 'A team\u2019s expected goals for, against, the difference, and its share of the total. Rates are per 60 minutes.'],
   ['Per 60', 'What a player does in 60 minutes of ice time, so that players with different minutes can be compared.'],
   ['Percentile', 'The share of players at the same position she ranks ahead of. For penalty minutes, fewer is better.'],
   ['Plays like', 'The closest players at her position on six rates: goals, xG, shots, assists, blocks and hits. A 100% match would be identical.'],
   ['Power play percentage', 'Goals scored on the power play, divided by chances. Penalty kill is the share of chances stopped.'],
   ['Log loss and Brier score', 'Two ways to grade a probability. Both punish being confident and wrong. Lower is better.'],
+  ['PR AUC', 'How well a model ranks rare events such as goals. Random guessing scores the goal rate, about 0.08.'],
+  ['Credible interval', 'The range that holds the true value with the stated probability, given the model and the data.'],
+  ['Partial pooling', 'Estimating every player or team together, so those with little data are pulled toward the average.'],
   ['Held out', 'Tested on games or seasons the model did not learn from.']
 ];
 
@@ -28,9 +32,9 @@ const pval = (p) => (p < 0.001 ? '<0.001' : p.toFixed(3));
 // How each kind of model was compared, and what it was compared with.
 const COMPARE = {
   xg: { base: 'Season average only', note: (n) => `Held-out shots from ${seasons(n.xg_seasons)} (${n.xg_shots.toLocaleString('en-US')} in all). Each season is predicted from earlier ones. A calibration slope of 1 is ideal.`,
-    cols: [{ key: 'log_loss', label: 'Log loss', get: (r) => r.log_loss, fmt: (v) => v.toFixed(4) }, { key: 'brier', label: 'Brier', fmt: (v) => v.toFixed(4) }, { key: 'auc', label: 'AUC', fmt: d3 }, { key: 'slope', label: 'Calibration slope', fmt: fmt.d2 }] },
-  projection: { base: 'Current pace', note: (n) => `Points over the rest of ${seasonLabel(n.projection_season)} for ${n.projection_players} players, projected a quarter and halfway through. CRPS grades the whole range. The 80% ranges should cover 80%.`,
-    cols: [{ key: 'mae', label: 'Average miss', fmt: fmt.d2 }, { key: 'crps', label: 'CRPS', fmt: fmt.d2 }, { key: 'coverage', label: '80% range covers', fmt: fmt.pct }] },
+    cols: [{ key: 'log_loss', label: 'Log loss', get: (r) => r.log_loss, fmt: (v) => v.toFixed(4) }, { key: 'brier', label: 'Brier', fmt: (v) => v.toFixed(4) }, { key: 'auc', label: 'ROC AUC', fmt: d3 }, { key: 'pr_auc', label: 'PR AUC', fmt: d3 }, { key: 'slope', label: 'Calibration slope', fmt: fmt.d2 }] },
+  projection: { base: 'Current pace', note: (n) => `Points over the rest of ${seasonLabel(n.projection_season)} for ${n.projection_players} players, projected a quarter and halfway through. CRPS grades the whole range, and Poisson deviance grades counts. The 80% ranges should cover 80%. The last column is the average miss for the ${n.projection_rookies} rookies alone.`,
+    cols: [{ key: 'mae', label: 'MAE', long: 'Mean absolute error', fmt: fmt.d2 }, { key: 'rmse', label: 'RMSE', long: 'Root mean squared error', fmt: fmt.d2 }, { key: 'deviance', label: 'Poisson deviance', fmt: fmt.d2 }, { key: 'crps', label: 'CRPS', long: 'Continuous ranked probability score', fmt: fmt.d2 }, { key: 'coverage', label: '80% range covers', fmt: fmt.pct }, { key: 'rookie_mae', label: 'Rookie MAE', fmt: fmt.d2 }] },
   win: { base: 'Home win rate only', note: (n) => `${n.win_games} held-out games from ${seasons(n.win_seasons)}. The last column is the change in log loss from always quoting the usual home win rate, with one standard error. Negative is better.`,
     cols: [{ key: 'log_loss', label: 'Log loss', fmt: d3 }, { key: 'brier', label: 'Brier', fmt: d3 }, { key: 'accuracy', label: 'Winners picked', fmt: fmt.pct }, { key: 'versus_base', label: 'Against home rate', get: (r) => (r.model === 'baseline' ? '–' : `${r.versus_base < -0.0005 ? '\u2212' : r.versus_base >= 0.0005 ? '+' : ''}${Math.abs(r.versus_base).toFixed(3)} ± ${r.se.toFixed(3)}`) }] },
   playoffs: { base: 'Every game a coin flip', note: (n) => `Final standings in ${seasons(n.playoff_seasons)}, simulated from four points in each season. Brier grades the odds of finishing in the top four.`,
@@ -44,8 +48,8 @@ const EFFECT = {
 
 function modelPanel(kind, checks, info) {
   const m = MODELS[kind], c = COMPARE[kind], vars = info.variables[kind], tested = info.tested[kind];
-  const names = Object.fromEntries(m.options.map((o) => [o.id, o.name]));
-  const uses = (u) => (u === 'both' ? 'All' : u.split(', ').map((x) => names[x]).join('; '));
+  const names = { textbook: 'Distance by angle, with score (tested only)', ...Object.fromEntries(m.options.map((o) => [o.id, o.name])) };
+  const uses = (u) => (u === 'both' ? 'All' : u.split(', ').filter((x) => x !== 'textbook').map((x) => names[x]).join('; '));
   const numbers = vars.filter((v) => v.summary.type === 'number'), groups = vars.filter((v) => v.summary.type === 'category');
   const plotCol = { key: 'plot', label: 'Distribution', left: true, cell: (r) => spark(r.summary, r.label) };
   return [
@@ -70,6 +74,40 @@ const SAMPLE = {
   playoffs: 'The 12 teams as of the last refit. Home edge has one value for each season.'
 };
 
+// The Bayesian models: what they say, and whether the sampler can be trusted.
+const BAYES = [
+  ['Team goals', 'goals ~ home + rest + (1 | season) + (1 | team / season) + (1 | opponent / season), Poisson',
+    'Attack and defense for every team. Each has a long-run part and a part for the season, so a team can change from year to year and an expansion team starts at average.'],
+  ['Scoring rates', 'goals, assists ~ position + rookie + age + age\u00b2 + offset(log hours) + (1 | player / season) + (1 | team : season), Poisson',
+    'Goals and assists are fitted together with linked player effects. It sets the Bayesian player projections.'],
+  ['Shooting and goaltending talent', 'goal ~ offset(logit xG) + (1 | shooter) + (1 | goalie) + (1 | defending team : season), Bernoulli',
+    'One row per shot. Expected goals covers shot difficulty and strength, so each effect is what the shooter, goalie or defending team adds. It gives the true save percentages on Goalies and the finishing talent on player pages.']
+];
+const MODEL = { team_goals: 'Team goals', scoring: 'Scoring rates', talent: 'Talent' };
+const TALENT = { xg: 'Expected goals only', shooter: 'With the shooter', goalie: 'With the goalie', both: 'With both' };
+
+function bayesian(b) {
+  const sign = (v) => (v > 0.005 ? '+' : v < -0.005 ? '\u2212' : '') + fmt.d2(Math.abs(v));
+  const show = (kind, v) => (kind === 'times' ? `${v >= 1 ? '+' : '\u2212'}${Math.round(Math.abs(v - 1) * 100)}%` : kind === 'spread' ? `\u00b1${Math.round((v - 1) * 100)}%` : fmt.d2(v));
+  const bad = b.sampler.filter((r) => r.rhat > 1.02 || r.ess < 400 || r.divergent > 0.005 * r.draws);
+  const both = b.talent.find((r) => r.model === 'both');
+  const helps = both.change + both.se < 0;
+  return card('Bayesian models',
+    h('p', { class: 'prose' }, 'Three hierarchical models are fitted in R with brms, which writes and runs them in Stan. Each one shares information across players or teams, so short records are pulled toward the average and every estimate comes with a credible interval. The priors are weakly informative: they keep the spread between teams and between players to plausible sizes.'),
+    BAYES.map(([name, formula, about]) => h('div', { class: 'model' }, h('h3', null, name), h('p', { class: 'formula' }, formula), h('p', null, about))),
+    h('h3', null, 'What they estimate'), h('p', { class: 'soft prose' }, 'Medians with 95% credible intervals. A spread is one standard deviation between players or teams, as a percentage of the average rate (or of the odds, for finishing and stopping shots).'),
+    table({ wrap: true, label: 'Bayesian estimates', rows: b.estimates, cols: [{ key: 'label', label: 'Estimate', name: true }, { key: 'model', label: 'Model', left: true, get: (r) => MODEL[r.model] }, { key: 'mid', label: 'Median', get: (r) => show(r.kind, r.mid) }, { key: 'range', label: '95% interval', get: (r) => `${show(r.kind, r.low)} to ${show(r.kind, r.high)}` }] }),
+    h('h3', null, 'Does talent help predict the next season?'), h('p', { class: 'soft prose' }, `${b.talent_shots.toLocaleString('en-US')} shots from ${seasons(b.talent_seasons)}, each scored with talent measured in earlier seasons only. The last column is the change in log loss per 1,000 shots, with one standard error. Negative is better. ${helps ? 'Knowing who is shooting and who is in net helps, but the gain is small. Read the talent estimates as careful descriptions more than forecasts.' : 'Past finishing and goaltending add little that carries over to the next season, so read the talent estimates as careful descriptions, not forecasts.'}`),
+    table({ label: 'Talent test', rows: b.talent, cols: [{ key: 'model', label: 'Prediction', name: true, get: (r) => TALENT[r.model] }, { key: 'log_loss', label: 'Log loss', fmt: (v) => v.toFixed(4) }, { key: 'pr_auc', label: 'PR AUC', fmt: d3 }, { key: 'change', label: 'Change per 1,000 shots', get: (r) => (r.model === 'xg' ? '\u2013' : `${sign(r.change)} \u00b1 ${fmt.d2(r.se)}`) }] }),
+    h('div', { class: 'grid two' },
+      h('div', { class: 'stack', style: 'gap:10px' }, h('h3', null, 'Sampler checks'), h('p', { class: 'soft' }, `Each model runs four chains and drops the first half of each as warmup. R-hat should be below 1.02, effective draws above 400, and divergent draws rare. ${bad.length ? `Check ${bad.map((r) => MODEL[r.model].toLowerCase()).join(' and ')}.` : 'All three models pass.'}`),
+        table({ label: 'Sampler checks', rows: b.sampler, cols: [{ key: 'model', label: 'Model', name: true, get: (r) => MODEL[r.model] }, { key: 'rhat', label: 'Worst R-hat', fmt: d3 }, { key: 'ess', label: 'Fewest effective draws', fmt: fmt.n }, { key: 'divergent', label: 'Divergent', get: (r) => `${r.divergent} of ${r.draws.toLocaleString('en-US')}` }, { key: 'rows', label: 'Rows of data', get: (r) => r.rows.toLocaleString('en-US') }] })),
+      h('figure', { class: 'stack', style: 'gap:8px' }, h('figcaption', null, h('h3', null, 'Posterior predictive check'), h('span', { class: 'soft small' }, 'Goals by one team in regulation. Dots (simulated) should land on the bars (actual).')),
+        plot({ x: [-0.6, 6.6], y: [0, 0.4], xt: b.goals_per_game.map((d) => [d.goals, d.goals === 6 ? '6+' : d.goals]), yt: [[0, '0%'], [0.2, '20%'], [0.4, '40%']], xLabel: 'Goals in regulation', bars: b.goals_per_game.map((d) => [d.goals, d.observed]),
+          label: 'Share of games in which a team scored 0 to 6 or more goals, actual and simulated.', dots: b.goals_per_game.map((d) => ({ x: d.goals, y: d.simulated, low: d.low, high: d.high, miss: d.observed < d.low || d.observed > d.high })),
+          tips: (d, i) => [`${i === 6 ? '6 or more' : i} goals`, [`Actual ${fmt.d1(b.goals_per_game[i].observed * 100)}%`, `Simulated ${fmt.d1(d.y * 100)}%`]] }))));
+}
+
 // Turn web addresses in a citation into links.
 const linked = (text) => text.replace(/[<>]/g, '').split(/(https?:\/\/[^\s,]+[^\s,.])/).map((t, i) => (i % 2 ? h('a', { href: t }, t) : t));
 
@@ -81,7 +119,7 @@ function citations(list) {
     try { await navigator.clipboard.writeText(all); said.textContent = 'Copied.'; }
     catch { box.focus(); box.select(); said.textContent = document.execCommand?.('copy') ? 'Copied.' : 'Selected. Press Ctrl+C or Command+C to copy.'; }
   };
-  return [h('h3', null, 'R packages'), h('p', { class: 'soft prose' }, 'Every package the update loads, with the version it ran and the citation its authors ask for.'),
+  return [h('h3', null, 'R packages'), h('p', { class: 'soft prose' }, 'Every package the site is built with, with the version it ran and the citation its authors ask for.'),
     h('ul', { class: 'cites' }, list.map((p) => h('li', null, h('b', { style: 'font-weight:600' }, `${p.package} ${p.version}`), p.use ? h('span', { class: 'soft' }, p.use) : null, [].concat(p.text).map((t) => h('span', { class: 'small' }, linked(t)))))),
     h('details', { class: 'data' }, h('summary', null, 'BibTeX for all of them'), h('div', { class: 'stack', style: 'gap:10px' }, box,
       h('div', { class: 'btns', style: 'align-items:center' }, h('button', { type: 'button', class: 'btn', onclick: copy }, 'Copy'), window.PWHL_PREVIEW ? null : h('a', { class: 'btn', href: 'data/r-packages.bib', download: 'r-packages.bib' }, 'Download .bib file'), said)))];
@@ -98,6 +136,7 @@ export async function render() {
     h('div', { class: 'titles' }, h('h1', null, 'Methods'), h('p', { class: 'lead' }, 'Models, variables, checks and data limits.')),
     card('Terms used', h('dl', { class: 'glossary' }, TERMS.map(([t, d]) => [h('dt', null, t), h('dd', null, d)]))),
     card('Models', choices('Choose a model', Object.entries(MODELS).map(([k, x]) => [k, x.name]), tab, draw), box),
+    bayesian(checks.bayes),
     await modelChecks(),
     card('Data limitations', h('ul', { class: 'prose', style: 'padding-left:20px;display:flex;flex-direction:column;gap:8px' },
       ['The league\u2019s feed has no missed shots. Expected goals cover shots on goal only, so they cannot be compared with NHL totals.',

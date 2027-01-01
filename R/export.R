@@ -17,8 +17,8 @@ pick <- function(tbl, id, col) {
   if (length(hit)) hit[[1]] else list()
 }
 
-# ---- Second models ----
-# A number from a second model sits beside the default one, under the same name
+# ---- Other models ----
+# A number from another model sits beside the default one, under the same name
 # plus an ending: xg and xg__xg2. js/data.js swaps them when a visitor picks
 # the other model, so no page has to know which model it is showing.
 
@@ -46,19 +46,30 @@ combine <- function(a, b, ending) {
   a
 }
 same_shape <- function(x, y) {
-  if (is.null(names(x)) || !identical(names(x), names(y))) return(length(x) == 0 && length(y) == 0)
+  # Ignore columns that an earlier model added.
+  plain <- names(x)[!str_detect(names(x), "__xg\\d$")]
+  if (is.null(names(x)) || !identical(plain, names(y))) return(length(x) == 0 && length(y) == 0)
   if (!is.data.frame(x)) return(TRUE)
-  ids <- intersect(names(x), c("id", "player_id", "game_id", "similar_id", "danger", "col", "row", "t"))
+  ids <- intersect(names(y), c("id", "player_id", "game_id", "similar_id", "danger", "col", "row", "t"))
   nrow(x) == nrow(y) && all(map_lgl(ids, \(i) identical(x[[i]], y[[i]])))
 }
 
-# Write one season, with both xG models.
-export_season <- function(d, smooth, season, out, extras = NULL) {
+# Write one season. others holds the same data scored by the other xG models,
+# named by their endings.
+export_season <- function(d, others, season, out, extras = NULL) {
   files <- season_files(d, season, extras)
-  other <- season_files(smooth, season, extras)
-  walk(names(files), \(path) {
-    write_json(combine(files[[path]], other[[path]], model_endings[["xg_smooth"]]), out, season, path)
-  })
+  for (ending in names(others)) {
+    other <- season_files(others[[ending]], season, extras)
+    files <- imap(files, \(x, path) combine(x, other[[path]], ending))
+  }
+  iwalk(files, \(x, path) write_json(x, out, season, path))
+}
+
+nested_talent <- function(tbl) {
+  tbl |>
+    rename(id = player_id) |>
+    nest(talent = -id) |>
+    mutate(talent = map(talent, as.list))
 }
 
 # Everything the website shows for one season, as a list named by file.
@@ -93,12 +104,17 @@ season_files <- function(d, season, extras = NULL) {
     nest(career = -player_id) |>
     mutate(career = map(career, as.list))
 
+  first_year <- summarise(seasons_tbl, first = min(season), .by = player_id)
+
   players <- now |>
+    left_join(first_year, by = "player_id") |>
+    # Everyone was new in the league's first season, so it has no rookies.
+    mutate(rookie = season == first & season > first_season) |>
     left_join(pct, by = "player_id") |>
     left_join(recent, by = "player_id") |>
     left_join(career, by = "player_id") |>
     left_join(numbers, by = "player_id") |>
-    select(id = player_id, name = player, number, team = team_id, pos = position, group = pos_group,
+    select(id = player_id, name = player, number, team = team_id, pos = position, group = pos_group, rookie,
            gp, minutes, goals, assists, points, shots, hits, blocked_shots, penalty_minutes,
            faceoff_wins, faceoff_attempts, xg, empty_net_goals, goals_above_xg, all_of(ranked_metrics),
            pct, last5, career) |>
@@ -109,12 +125,14 @@ season_files <- function(d, season, extras = NULL) {
       transmute(id = player_id, stat,
                 v = pmap(list(so_far, median, low80, high80, low50, high50, pace, games_left),
                          \(so_far, median, low80, high80, low50, high50, pace, games_left)
-                           list(now = so_far, mid = median, low = low80, high = high80,
+                           list(now = so_far, mid = floor(median + 0.5), low = low80, high = high80,
                                 low50 = low50, high50 = high50, pace = pace, left = games_left))) |>
       summarise(projection = list(setNames(v, stat)), .by = id)
     players <- players |>
       left_join(tidy(extras$projections), by = "id") |>
-      add_model(tidy(extras$projections_2), "id", model_endings[["projection_regression"]])
+      add_model(tidy(extras$projections_2), "id", model_endings[["projection_regression"]]) |>
+      add_model(tidy(extras$projections_3), "id", model_endings[["projection_bayes"]]) |>
+      left_join(nested_talent(extras$shooters), by = "id")
   }
   files[["players.json"]] <- players
 
@@ -157,6 +175,9 @@ season_files <- function(d, season, extras = NULL) {
       transmute(id = player_id, name = player, number, team = team_id, gp, minutes, saves, goals_against,
                 shots_against, save_pct, gaa, xg_against, saved_above_xg = goals_saved_above_xg) |>
       arrange(desc(minutes), id)
+  if (!is.null(extras)) {
+    files[["goalies.json"]] <- left_join(files[["goalies.json"]], nested_talent(extras$goalies), by = "id")
+  }
   goalie_log <- d$goalies |>
     filter(season == .env$season, game_type == "regular") |>
     left_join(summarise(faced, xg_against = sum(xg), .by = c(game_id, goalie_id)),
@@ -178,7 +199,11 @@ season_files <- function(d, season, extras = NULL) {
 
   # ---- Teams ----
   table <- standings(results) |> filter(season == .env$season) |> select(-season)
-  if (!is.null(extras)) table <- left_join(table, extras$odds, by = "team_id")
+  if (!is.null(extras)) {
+    table <- table |>
+      left_join(extras$odds, by = "team_id") |>
+      left_join(extras$strength |> nest(strength = -team_id) |> mutate(strength = map(strength, as.list)), by = "team_id")
+  }
   files[["teams.json"]] <- rename(table, id = team_id)
 
   season_results <- filter(results, season == .env$season)
@@ -270,14 +295,17 @@ export_meta <- function(d, season, models, checks, out) {
         ice_sd = p$regression$ice_sd, snapshots = p$regression$n_snapshots,
         goal_weight = g$ratings$w, prior_games = g$ratings$k, carry = g$ratings$carry,
         elo_k = g$elo$K, elo_carry = g$elo$carry, late_share = g$elo$late_share, regression_games = g$regression$n_games,
+        boost_trees = models$xg_boost$trees, boost_depth = models$xg_boost$depth,
+        bayes_players = ncol(models$bayes$rates$goals) - 2, bayes_fitted_on = models$bayes$fitted_on, bayes_draws = settings$bayes_draws,
         season_sims = settings$n_season_sims, player_sims = settings$n_sims
       ),
-      comparisons = models$comparisons
+      comparisons = models$comparisons,
+      bayes = models$bayes$report
     )),
     out, "model_checks.json"
   )
   write_json(list(variables = models$variables, tested = models$tested), out, "variables.json")
-  cited <- cite_packages()
+  cited <- bind_rows(cite_packages(), models$bayes$cited)
   write_json(cited, out, "citations.json")
   writeLines(enc2utf8(paste(cited$bibtex, collapse = "\n\n")), file.path(out, "r-packages.bib"), useBytes = TRUE)
   with_games <- sort(unique(d$events$season), decreasing = TRUE)

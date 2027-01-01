@@ -97,6 +97,16 @@ clean_shots <- function(events) {
     distinct(game_id, player_id, seconds, .keep_all = TRUE) |>
     transmute(game_id, player_id, seconds, goal_empty_net = empty_net)
 
+  # Goals ahead or behind just before each shot, capped at three.
+  lead <- events |>
+    filter(event == "shot", !is.na(seconds)) |>
+    select(row, game_id, seconds, team_id) |>
+    left_join(events |> filter(event == "goal") |> distinct(game_id, seconds, scorer = team_id),
+              by = "game_id", suffix = c("", "_goal"), relationship = "many-to-many") |>
+    summarise(lead = sum(seconds_goal < seconds & scorer == team_id, na.rm = TRUE) -
+                sum(seconds_goal < seconds & scorer != team_id, na.rm = TRUE), .by = row) |>
+    mutate(lead = pmax(pmin(lead, 3), -3))
+
   events |>
     filter(event %in% c("shot", "blocked_shot", "faceoff", "hit"), !is.na(seconds)) |>
     arrange(game_id, seconds, row) |>
@@ -124,7 +134,8 @@ clean_shots <- function(events) {
       wrong_end = !empty_net & x_att < -25,
       across(c(x_att, y_att, x_home, y_home), \(v) if_else(wrong_end, -v, v))
     ) |>
-    select(-goal_empty_net, -last_y, -moved)
+    select(-goal_empty_net, -last_y, -moved) |>
+    left_join(lead, by = "row")
 }
 
 clean_skaters <- function(raw, schedule) {

@@ -297,3 +297,17 @@ export function spark(v, name) {
       b ? s('rect', { x: i * w + gap / 2, y: 35 - Math.max(1, 33 * b / top), width: w - gap, height: Math.max(1, 33 * b / top), fill: 'var(--bar)' }) : null),
     cats ? v.levels[i].level : range(i), [`${b.toLocaleString('en-US')} (${b && b / v.n < 0.005 ? 'under 1%' : fmt.pct(b / v.n)})`])));
 }
+
+// ---- Estimates with their ranges, one row each ----
+// rows: { name, cell, mid, low, high, note }. ref draws a line for the average.
+export function intervals(rows, { format, ref, refLabel, label }) {
+  const lo = Math.min(ref, ...rows.map((r) => r.low)), hi = Math.max(ref, ...rows.map((r) => r.high)), pad = (hi - lo) * 0.04;
+  const at = (v) => `${(100 * (v - lo + pad)) / (hi - lo + 2 * pad)}%`, width = (a, b) => `${(100 * (b - a)) / (hi - lo + 2 * pad)}%`;
+  return h('div', { class: 'stack', style: 'gap:6px' },
+    h('ul', { class: 'intervals', 'aria-label': label }, rows.map((r) => tip(h('li', null, r.cell || r.name,
+      h('div', { class: 'range', 'aria-hidden': 'true' }, h('span', { class: 'track2' }), h('span', { class: 'ref', style: `left:${at(ref)}` }),
+        h('span', { class: 'span', style: `left:${at(r.low)};width:${width(r.low, r.high)}` }), h('span', { class: 'mid', style: `left:${at(r.mid)}` })),
+      h('b', { class: 'num' }, format(r.mid)), h('span', { class: 'vh' }, `, 80% range ${format(r.low)} to ${format(r.high)}`)),
+    r.name, [`Best estimate ${format(r.mid)}`, `80% range ${format(r.low)} to ${format(r.high)}`, ...(r.note ? [r.note] : [])]))),
+    h('p', { class: 'soft small' }, `The line marks ${refLabel}. Bars are 80% credible intervals.`));
+}

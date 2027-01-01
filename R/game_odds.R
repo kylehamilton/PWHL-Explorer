@@ -1,8 +1,9 @@
 # Win odds and playoff odds.
 #
-# Three models set the win odds: Elo (the default, in elo.R), goal ratings with
-# Poisson scores (here), and a regression on game variables (game_regression.R).
-# The first two also simulate the rest of the season.
+# Four models set the win odds: Elo (the default, in elo.R), goal ratings with
+# Poisson scores (here), a regression on game variables (game_regression.R), and
+# a Bayesian goal model (bayes.R). All but the regression also simulate the rest
+# of the season.
 #
 # The goal ratings work like this.
 # Each team gets one rating: how many goals better than average it is per game.
@@ -96,7 +97,7 @@ current_ratings <- function(margins, season, params) {
 }
 
 # Every model's odds for games still to come.
-win_odds <- function(schedule, season, elo, ratings, inputs, regression) {
+win_odds <- function(schedule, season, elo, ratings, inputs, regression, goal_draws, late_share) {
   left <- schedule |>
     filter(season == .env$season, !final) |>
     arrange(date, game_id)
@@ -108,14 +109,17 @@ win_odds <- function(schedule, season, elo, ratings, inputs, regression) {
     game_id = left$game_id,
     home_win = elo_expected(unname(elo$rating[h]), unname(elo$rating[a]), elo$edge),
     ratings = result_odds(unname(ratings$rating[h] - ratings$rating[a]) + ratings$edge, ratings$total)$home_win,
-    regression = predict_games(now, regression)
+    regression = predict_games(now, regression),
+    bayes = goal_model_odds(goal_draws, schedule, left$game_id, late_share) |>
+      arrange(match(game_id, left$game_id)) |>
+      pull(home_win)
   ) |>
-    rename_with(\(x) paste0("home_win", model_endings[paste0("win_", x)]), c(ratings, regression))
+    rename_with(\(x) paste0("home_win", model_endings[paste0("win_", x)]), c(ratings, regression, bayes))
 }
 
 # Play out the rest of the schedule many times and count who makes the playoffs.
 # play_game decides one game in every simulated season at once. It comes from
-# play_with_ratings (below) or play_with_elo (in elo.R).
+# play_with_ratings (below), play_with_elo (elo.R) or play_with_goal_model (bayes.R).
 simulate_season <- function(table, schedule, season, play_game, n = settings$n_season_sims) {
   left <- filter(schedule, season == .env$season, !final, game_type == "regular") |> arrange(date, game_id)
   ids <- table$team_id

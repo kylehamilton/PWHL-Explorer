@@ -1,5 +1,9 @@
 # Weekly: refit the models and test them on seasons they have not seen.
 # Run with: Rscript fit_models.R
+#
+# The Bayesian models need brms, rstan and a C++ compiler (Rtools on Windows).
+# Without them, everything else is refitted and the Bayesian results saved last
+# time are kept.
 
 invisible(lapply(list.files("R", full.names = TRUE), source))
 
@@ -20,9 +24,11 @@ finished <- d$schedule |>
 
 # ---- Expected goals ----
 message("Fitting expected goals")
-held_xg <- list(ridge = holdout_xg(d$shots), smooth = holdout_xg(d$shots, fit_xg_smooth))
+held_xg <- list(ridge = holdout_xg(d$shots), smooth = holdout_xg(d$shots, fit_xg_smooth),
+                boosted = holdout_xg(d$shots, fit_xg_boost), textbook = holdout_xg(d$shots, fit_xg_textbook))
 xg_ridge <- fit_xg(d$shots)
 xg_smooth <- fit_xg_smooth(d$shots)
+xg_boost <- fit_xg_boost(d$shots)
 xg_tested <- test_xg_variables(d)
 d$shots <- add_xg(d$shots, xg_ridge) |> balance_seasons()
 games <- skater_games(d)
@@ -136,6 +142,60 @@ inputs <- game_table(results, games, d$schedule, priors,
   filter(season %in% rated_seasons)
 game_regression <- fit_game_regression(filter(inputs, played == 1))
 
+# ---- Bayesian models ----
+if (bayes_ready()) {
+  message("Fitting the Bayesian models. This takes several minutes.")
+  ice_sd <- regression$ice_sd
+  test <- bayes_tests()
+  tested_scoring <- test_scoring(d, games, test_on, c(0.25, 0.5), priors_before(test_on), best$decay, ice_sd, test)
+  tested$bayes <- map(tested_scoring, "results") |> list_rbind() |> filter(gp >= 3)
+  half_draws <- tested_scoring[[2]]$draws
+  known <- setdiff(colnames(half_draws$goals), c("new_F", "new_D"))
+  per_game$bayes <- points_per_game_check(games, test_on, halfway, as.integer(known), \() {
+    i <- sample(nrow(half_draws$goals), 1)
+    exp(half_draws$goals[i, known]) + exp(half_draws$assists[i, known])
+  })
+  standings_test <- bind_rows(
+    standings_test,
+    test_goal_standings(d, results, margins, usable, c(0.1, 0.25, 0.5, 0.75), test) |> mutate(model = "bayes")
+  )
+  held_games <- test_goal_odds(d, margins, rated_seasons[-1], test) |>
+    rename(bayes = home_win) |>
+    right_join(held_games, by = "game_id")
+  held_talent <- test_talent(d$shots, sort(unique(held_xg$ridge$season)), test)
+
+  score_rows <- scoring_data(games, d$birth_dates)
+  shot_rows <- talent_data(d$shots)
+  fits <- list(team_goals = fit_team_goals(team_goal_data(d)), scoring = fit_scoring(score_rows),
+               talent = fit_talent(shot_rows, iter = settings$talent_iter))
+  bayes <- list(
+    fitted_on = Sys.Date(),
+    cited = cite_packages(bayes_packages),
+    goals = team_goal_draws(fits$team_goals, season),
+    rates = scoring_draws(fits$scoring, score_rows, season),
+    shooters = talent_table(fits$talent, shot_rows, "shooter"),
+    goalies = talent_table(fits$talent, shot_rows, "goalie"),
+    report = list(
+      sampler = sampler_report(fits), estimates = bayes_estimates(fits),
+      goals_per_game = goals_per_game_check(fits$team_goals), talent = compare_talent(held_talent),
+      talent_seasons = sort(unique(held_talent$season)), talent_shots = nrow(held_talent),
+      draws = settings$bayes_draws
+    )
+  )
+  standings_scores <- standings_test |>
+    summarise(teams = n(), in_range = mean(actual_points >= points_low & actual_points <= points_high),
+              miss = mean(abs(points_median - actual_points)), .by = c(model, share))
+} else {
+  message("No C++ compiler, or brms is not installed. Keeping the last Bayesian results.")
+  old <- if (file.exists("models/models.rds")) readRDS("models/models.rds")
+  if (is.null(old$bayes)) stop("There are no saved Bayesian results to keep. See README.md.", call. = FALSE)
+  bayes <- old$bayes
+}
+# With no compiler, show the last Bayesian scores beside the new ones.
+keep_old <- \(new, kind, name) {
+  if (bayes_ready()) new else bind_rows(new, filter(as_tibble(old$comparisons[[kind]]), model == name))
+}
+
 # ---- Save ----
 elo_now <- run_elo(margins, elo$K, elo$carry, until = season)
 elo_games <- filter(elo_now$games, season %in% rated_seasons)
@@ -145,6 +205,7 @@ game_check <- \(column) game_checks(transmute(held_games, season, y, base, p = .
 checks <- list(
   xg = xg_checks(held_xg$ridge),
   xg__xg2 = xg_checks(held_xg$smooth),
+  xg__xg3 = xg_checks(held_xg$boosted),
   projection = projection_checks(tested$gamma_poisson, per_game$gamma_poisson),
   projection__proj2 = projection_checks(tested$regression, per_game$regression),
   game = game_check("elo"),
@@ -153,31 +214,48 @@ checks <- list(
   playoffs = standing("elo"),
   playoffs__sim2 = standing("ratings")
 )
+checks <- if (bayes_ready()) {
+  c(checks, list(
+    projection__proj3 = projection_checks(tested$bayes, per_game$bayes),
+    game__win4 = game_check("bayes"),
+    playoffs__sim3 = standing("bayes")
+  ))
+} else {
+  c(checks, old$checks[c("projection__proj3", "game__win4", "playoffs__sim3")])
+}
+rookies <- skater_seasons(games) |>
+  summarise(first = min(season), .by = player_id) |>
+  filter(first == test_on) |>
+  pull(player_id)
 
 models <- list(
   fitted_on = Sys.Date(),
   xg = xg_ridge,
   xg_smooth = xg_smooth,
+  xg_boost = xg_boost,
+  bayes = bayes,
   projection = list(priors = priors, decay = best$decay, drift = best$drift, regression = regression),
   game = list(ratings = as.list(game), elo = c(as.list(elo), late_share = elo_now$late_share), regression = game_regression),
   checks = checks,
   comparisons = list(
     xg = compare_xg(held_xg),
-    projection = compare_projections(tested),
-    win = compare_games(held_games, c("elo", "ratings", "regression")),
-    playoffs = compare_standings(standings_test),
+    projection = compare_projections(tested, rookies) |> keep_old("projection", "bayes"),
+    win = compare_games(held_games, intersect(c("elo", "ratings", "regression", "bayes"), names(held_games))) |>
+      keep_old("win", "bayes"),
+    playoffs = compare_standings(standings_test) |> keep_old("playoffs", "bayes"),
     notes = list(xg_seasons = sort(unique(held_xg$ridge$season)), xg_shots = nrow(held_xg$ridge),
                  projection_season = test_on, projection_players = n_distinct(tested[[1]]$player_id),
+                 projection_rookies = sum(rookies %in% tested[[1]]$player_id),
                  win_seasons = sort(unique(held_games$season)), win_games = nrow(held_games),
                  playoff_seasons = usable)
   ),
   variables = list(
     xg = describe_xg(d$shots),
-    projection = describe_projections(snapshots),
-    win = describe_games(margins, elo_games, inputs),
+    projection = describe_projections(snapshots, all_seasons),
+    win = describe_games(margins, elo_games, inputs, team_goal_data(d)),
     playoffs = describe_playoffs(filter(standings(results), season == now_season),
                                  team_games(d$schedule, now_season), elo_now,
-                                 current_ratings(margins, now_season, game), margins)
+                                 current_ratings(margins, now_season, game), margins, team_strength(bayes$goals))
   ),
   tested = list(xg = xg_tested, projection = test_projection_variables(snapshots),
                 win = test_game_variables(inputs, elo_games))

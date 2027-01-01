@@ -2,7 +2,7 @@
 import { h, s, fmt, table, card, select, stats, day, csvButton, dataTable, plural } from '../ui.js';
 import { app, inSeason, load, players, team, to, isCurrent, seasonLabel } from '../data.js';
 import { portrait, teamList } from '../theme.js';
-import { COLS, RANKED, FAN_RANKS, groupName, posName, playerLink, teamLink } from '../metrics.js';
+import { COLS, RANKED, FAN_RANKS, groupName, posName, playerLink, teamLink, percentLikely } from '../metrics.js';
 import { shotExplorer, goalsVsXg, range } from '../charts.js';
 import { modelChecks } from '../model-checks.js';
 import { picked } from '../models.js';
@@ -57,7 +57,12 @@ const projectionTable = (p) => card('Projection detail', table({
   rows: ['goals', 'assists', 'points'].map((k) => ({ k, ...p.projection[k] })), caption: `Added over the next ${plural(p.projection.points.left, 'game')}`,
   cols: [{ key: 'k', label: 'Stat', name: true, cell: (r) => r.k[0].toUpperCase() + r.k.slice(1) }, { key: 'now', label: 'So far' }, { key: 'mid', label: 'Median' },
     { key: 'most', label: '80% range', get: (r) => `${r.low} to ${r.high}` }, { key: 'half', label: '50% range', get: (r) => `${r.low50} to ${r.high50}` }, { key: 'pace', label: 'At pace', fmt: fmt.n }]
-}), h('p', { class: 'soft' }, picked('projection').id === 'regression' ? 'A penalized Poisson regression on her shots, chances, ice time, role and age.' : 'The model pulls small samples toward the average for her position, and counts results from earlier seasons for less.'));
+}), h('p', { class: 'soft' }, { regression: 'A penalized Poisson regression on her shots, chances, ice time, role and age.', bayes: 'A Bayesian hierarchical model of goals and assists, with position, age, rookie status and team.' }[picked('projection').id] || 'The model pulls small samples toward the average for her position, and counts results from earlier seasons for less.'));
+
+// How well she finishes, apart from where she shoots from.
+const finishing = (p) => card('Estimated finishing talent', h('p', null, h('b', { style: 'font:700 40px/1 var(--head)' }, fmt.d1(100 * p.talent.rate) + '%'), ` of the league\u2019s usual shots on goal would go in for her, against ${fmt.d1(100 * p.talent.average)}% for an average shooter.`),
+  h('p', null, `80% credible interval: ${fmt.d1(100 * p.talent.low)}% to ${fmt.d1(100 * p.talent.high)}%. There is ${percentLikely(p.talent.above_average)} chance she finishes better than average.`),
+  h('p', { class: 'soft small' }, `A Bayesian estimate from her ${plural(p.talent.shots, 'shot')} since 2023-24 (${plural(p.talent.goals, 'goal')}), after allowing for shot difficulty and the goalies she faced. ${p.talent.shots < 60 ? 'With so few shots, it is mostly the league average.' : ''}`));
 
 export async function render({ ids: [id] }) {
   const list = await players();
@@ -103,7 +108,7 @@ export async function render({ ids: [id] }) {
       app.analyst ? h('div', { class: 'grid two' },
         card('Goals against expected goals', h('p', { class: 'soft' }, 'Running total by game. A gap above the dashed line may not last.'), goalsVsXg(more.games),
           p.empty_net_goals ? h('p', { class: 'soft small' }, `Includes ${plural(p.empty_net_goals, 'empty-net goal')}, which have no xG.`) : null),
-        p.projection && isCurrent() ? projectionTable(p) : null) : null,
+        h('div', { class: 'stack' }, p.projection && isCurrent() ? projectionTable(p) : null, p.talent ? finishing(p) : null)) : null,
       card('Game log', table({ cols: logCols, rows: more.games, sort: 'date', limit: 8 }), h('div', null, csvButton(`${p.name.replace(/\W+/g, '-').toLowerCase()}-${app.season}`, logCols, more.games))),
       h('div', { class: 'grid two' },
         card('Season by season', table({

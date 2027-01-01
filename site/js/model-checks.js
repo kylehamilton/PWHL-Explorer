@@ -3,7 +3,7 @@
 import { h, fmt, table, choices, dataTable, plural } from './ui.js';
 import { load, seasonLabel } from './data.js';
 import { plot } from './charts.js';
-import { modelName } from './models.js';
+import { modelName, picked } from './models.js';
 
 const ok = (name, result, means) => ({ name, status: 'OK', result, means });
 const watch = (name, result, means) => ({ name, status: 'Watch', result, means });
@@ -62,7 +62,7 @@ function projection(c) {
       judge(early.model < early.current_pace, 'Skill over current pace', `Points MAE ${fmt.d1(early.model)} vs ${fmt.d1(early.current_pace)}`, 'Beats extrapolation.', 'No gain.'),
       judge(Math.abs(eighty.actual - 0.8) <= 0.05, 'Interval coverage', `80% PI covers ${p0(eighty.actual)}`, 'Near nominal.', eighty.actual < 0.8 ? 'Too narrow.' : 'Too wide.'),
       judge(fit >= 4, 'Posterior predictive', `${fit} of 5 counts in 95% PI`, 'Count distribution fits.', 'Counts misfit.'),
-      limit('Cold start', 'Rookies shrink to the position mean.'),
+      limit('Cold start', picked('projection').id === 'bayes' ? 'Rookies start at the average for first-year players.' : 'Rookies shrink to the position mean.'),
       limit('Availability', 'Role, team and health held fixed.')
     ],
     plots: [

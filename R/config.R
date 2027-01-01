@@ -29,8 +29,10 @@ first_season <- 2024L
 
 # Models a visitor can pick, by the ending their numbers get in the data files.
 # The first of each kind has no ending and is the default.
-model_endings <- c(xg_smooth = "__xg2", projection_regression = "__proj2",
-                   win_ratings = "__win2", win_regression = "__win3", playoffs_ratings = "__sim2")
+model_endings <- c(xg_smooth = "__xg2", xg_boost = "__xg3",
+                   projection_regression = "__proj2", projection_bayes = "__proj3",
+                   win_ratings = "__win2", win_regression = "__win3", win_bayes = "__win4",
+                   playoffs_ratings = "__sim2", playoffs_bayes = "__sim3")
 
 settings <- list(
   data_dir = "site/data",       # where the website looks for its files
@@ -38,6 +40,9 @@ settings <- list(
   n_sims = 4000,                # simulated seasons per player
   n_season_sims = 10000,        # simulated finishes for playoff odds
   max_missing_games = 3,        # finished games allowed to be missing from the feed
+  bayes_iter = 4000,            # per chain, with four chains, half of it warmup
+  talent_iter = 2000,           # fewer for the shot model, which has 20,000 rows
+  bayes_draws = 1000,           # posterior draws kept for the daily update
   seed = 20262027
 )
 
