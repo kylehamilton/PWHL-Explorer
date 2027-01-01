@@ -1,0 +1,4 @@
+# Keep the same line endings on Windows, Mac and GitHub.
+* text=auto eol=lf
+*.rds binary
+*.woff2 binary

@@ -1,0 +1,191 @@
+# Weekly: refit the models and test them on seasons they have not seen.
+# Run with: Rscript fit_models.R
+
+invisible(lapply(list.files("R", full.names = TRUE), source))
+
+season <- current_season()
+raw <- load_raw(first_season:season)
+d <- clean_all(raw)
+if (any(d$events$season == season)) {
+  invisible(check_data(d, season, settings$data_dir))
+} else {
+  message("No games yet in ", season_label(season), ". Fitting on finished seasons only.")
+}
+finished <- d$schedule |>
+  filter(game_type == "regular") |>
+  summarise(done = all(final), .by = season) |>
+  filter(done) |>
+  pull(season) |>
+  sort()
+
+# ---- Expected goals ----
+message("Fitting expected goals")
+held_xg <- list(ridge = holdout_xg(d$shots), smooth = holdout_xg(d$shots, fit_xg_smooth))
+xg_ridge <- fit_xg(d$shots)
+xg_smooth <- fit_xg_smooth(d$shots)
+xg_tested <- test_xg_variables(d)
+d$shots <- add_xg(d$shots, xg_ridge) |> balance_seasons()
+games <- skater_games(d)
+all_seasons <- skater_seasons(games)
+
+# ---- Player projections ----
+message("Tuning projections")
+# The first season has no earlier one to learn from. Tune on the seasons after
+# it, except the last finished one, then test on that one.
+usable <- setdiff(finished, first_season)
+tune_on <- if (length(usable) > 1) head(usable, -1) else usable
+test_on <- max(usable)
+run <- \(s, h, decay, drift) {
+  backtest_projections(games, d$schedule, s, h, decay, drift) |> filter(gp >= 3)
+}
+grid <- expand_grid(decay = c(0.3, 0.5, 0.7), drift = c(0.2, 0.3, 0.4, 0.5, 0.6)) |>
+  mutate(score = map2_dbl(decay, drift, \(dc, dr) {
+    r <- expand_grid(s = tune_on, h = c(0.25, 0.5)) |>
+      pmap(\(s, h) run(s, h, dc, dr)) |>
+      list_rbind()
+    # Average miss, plus a penalty when the ranges are too narrow or too wide.
+    gap <- mean(abs(with(coverage(r), actual - promised)))
+    mean(abs(r$median - r$actual)) + 10 * gap
+  }))
+best <- slice_min(grid, score, n = 1, with_ties = FALSE)
+message("  decay ", best$decay, ", drift ", best$drift)
+
+# Priors come from finished seasons, so a hot first week cannot move them.
+priors_before <- \(s) {
+  earlier <- filter(all_seasons, season < s)
+  fit_priors(if (nrow(earlier)) earlier else filter(all_seasons, season == s))
+}
+priors <- filter(all_seasons, season < .env$season) |> fit_priors()
+
+# The regression learns from snapshots of finished seasons.
+snapshots <- map(finished, \(s) {
+  season_snapshots(games, d$schedule, d$birth_dates, s, priors_before(s), best$decay)
+}) |>
+  list_rbind()
+regression <- fit_projection_regression(snapshots)
+test_regression <- fit_projection_regression(filter(snapshots, season < test_on))
+
+tested <- list(
+  gamma_poisson = map(c(0.25, 0.5), \(h) run(test_on, h, best$decay, best$drift)) |> list_rbind(),
+  regression = map(c(0.25, 0.5), \(h) {
+    backtest_regression(games, d$schedule, d$birth_dates, test_on, h, test_regression, best$decay)
+  }) |>
+    list_rbind() |>
+    filter(gp >= 3)
+)
+
+# Single-game checks, with scoring rates from the first half of the test season.
+halfway <- d$schedule |>
+  filter(season == test_on, game_type == "regular") |>
+  pull(date) |>
+  sort()
+halfway <- halfway[ceiling(length(halfway) * 0.5)]
+career <- skater_seasons(filter(games, date <= halfway)) |>
+  mutate(weight = best$decay^(test_on - season)) |>
+  summarise(y = sum(weight * points), hours = sum(weight * minutes / 60), pos_group = last(pos_group),
+            .by = player_id) |>
+  left_join(filter(priors_before(test_on), stat == "points"), by = "pos_group")
+half_snapshot <- player_snapshot(games, d$schedule, d$birth_dates, test_on, halfway, priors_before(test_on), best$decay)
+half_rate <- exp(as.vector(cbind(1, as.matrix(half_snapshot[projection_inputs])) %*% test_regression$fits$points$coef))
+per_game <- list(
+  gamma_poisson = points_per_game_check(games, test_on, halfway, career$player_id, \() {
+    rgamma(nrow(career), career$shape + career$y, career$shape / career$mean_rate + career$hours) *
+      exp(rnorm(nrow(career), -best$drift^2 / 2, best$drift))
+  }),
+  regression = points_per_game_check(games, test_on, halfway, half_snapshot$player_id, \() {
+    theta <- test_regression$fits$points$theta
+    half_rate * rgamma(length(half_rate), theta, theta)
+  })
+)
+
+# ---- Win odds and playoff odds ----
+message("Tuning game odds")
+results <- team_results(d)
+margins <- game_margins(results)
+rated_seasons <- sort(setdiff(unique(margins$season), first_season))
+held_games <- holdout_games(margins, results, games, d$schedule, rated_seasons)
+
+# Settings for the standings test come from the tuning seasons only.
+rating_test <- tune_game_model(margins, tune_on)
+elo_test <- tune_elo(margins, tune_on)
+simulators <- list(
+  elo = \(m, s) play_with_elo(run_elo(m, elo_test$K, elo_test$carry, until = s), 4000),
+  ratings = \(m, s) play_with_ratings(current_ratings(m, s, rating_test), 4000),
+  baseline = \(m, s) {
+    even <- current_ratings(m, s, rating_test)
+    even$rating[] <- 0
+    even$cov[] <- 0
+    even$edge <- 0
+    play_with_ratings(even, 4000)
+  }
+)
+standings_test <- expand_grid(model = names(simulators), s = usable, h = c(0.1, 0.25, 0.5, 0.75)) |>
+  pmap(\(model, s, h) backtest_standings(results, d$schedule, s, h, simulators[[model]]) |> mutate(model = model)) |>
+  list_rbind()
+standings_scores <- standings_test |>
+  summarise(teams = n(), in_range = mean(actual_points >= points_low & actual_points <= points_high),
+            miss = mean(abs(points_median - actual_points)), .by = c(model, share))
+
+# The site itself uses settings picked from every finished season.
+game <- tune_game_model(margins, usable)
+elo <- tune_elo(margins, usable)
+message("  Elo K ", elo$K, ", carry-over ", elo$carry)
+message("  goal weight ", game$w, ", prior games ", game$k, ", carry-over ", game$carry)
+inputs <- game_table(results, games, d$schedule, priors,
+                     rating_gaps(margins, d$schedule, sort(union(rated_seasons, season)), game)) |>
+  filter(season %in% rated_seasons)
+game_regression <- fit_game_regression(filter(inputs, played == 1))
+
+# ---- Save ----
+elo_now <- run_elo(margins, elo$K, elo$carry, until = season)
+elo_games <- filter(elo_now$games, season %in% rated_seasons)
+now_season <- if (season %in% margins$season) season else max(margins$season)
+standing <- \(name) filter(standings_scores, model == name) |> select(-model)
+game_check <- \(column) game_checks(transmute(held_games, season, y, base, p = .data[[column]]))
+checks <- list(
+  xg = xg_checks(held_xg$ridge),
+  xg__xg2 = xg_checks(held_xg$smooth),
+  projection = projection_checks(tested$gamma_poisson, per_game$gamma_poisson),
+  projection__proj2 = projection_checks(tested$regression, per_game$regression),
+  game = game_check("elo"),
+  game__win2 = game_check("ratings"),
+  game__win3 = game_check("regression"),
+  playoffs = standing("elo"),
+  playoffs__sim2 = standing("ratings")
+)
+
+models <- list(
+  fitted_on = Sys.Date(),
+  xg = xg_ridge,
+  xg_smooth = xg_smooth,
+  projection = list(priors = priors, decay = best$decay, drift = best$drift, regression = regression),
+  game = list(ratings = as.list(game), elo = c(as.list(elo), late_share = elo_now$late_share), regression = game_regression),
+  checks = checks,
+  comparisons = list(
+    xg = compare_xg(held_xg),
+    projection = compare_projections(tested),
+    win = compare_games(held_games, c("elo", "ratings", "regression")),
+    playoffs = compare_standings(standings_test),
+    notes = list(xg_seasons = sort(unique(held_xg$ridge$season)), xg_shots = nrow(held_xg$ridge),
+                 projection_season = test_on, projection_players = n_distinct(tested[[1]]$player_id),
+                 win_seasons = sort(unique(held_games$season)), win_games = nrow(held_games),
+                 playoff_seasons = usable)
+  ),
+  variables = list(
+    xg = describe_xg(d$shots),
+    projection = describe_projections(snapshots),
+    win = describe_games(margins, elo_games, inputs),
+    playoffs = describe_playoffs(filter(standings(results), season == now_season),
+                                 team_games(d$schedule, now_season), elo_now,
+                                 current_ratings(margins, now_season, game), margins)
+  ),
+  tested = list(xg = xg_tested, projection = test_projection_variables(snapshots),
+                win = test_game_variables(inputs, elo_games))
+)
+dir.create("models", showWarnings = FALSE)
+saveRDS(models, "models/models.rds")
+message("Saved models/models.rds")
+walk(names(models$comparisons)[1:4], \(k) {
+  message("\n", k)
+  print(as.data.frame(models$comparisons[[k]]), digits = 3)
+})

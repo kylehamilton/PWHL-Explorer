@@ -1,0 +1,78 @@
+# Team tables: results, standings and season totals.
+
+# One row per team per finished game.
+team_results <- function(d) {
+  games <- filter(d$schedule, final)
+  sides <- bind_rows(
+    transmute(games, season, game_id, game_type, date, status, team_id = home_id, opponent_id = away_id,
+              home = TRUE, gf = home_score, ga = away_score),
+    transmute(games, season, game_id, game_type, date, status, team_id = away_id, opponent_id = home_id,
+              home = FALSE, gf = away_score, ga = home_score)
+  )
+
+  shots <- d$shots |>
+    summarise(shots = n(), xg = sum(xg, na.rm = TRUE),
+              pp_xg = sum(xg[strength == "pp"], na.rm = TRUE), .by = c(game_id, team_id))
+  box <- select(d$team_box, -season)
+
+  sides |>
+    left_join(shots, by = c("game_id", "team_id")) |>
+    left_join(rename(shots, opponent_id = team_id, shots_against = shots, xga = xg, pp_xga = pp_xg),
+              by = c("game_id", "opponent_id")) |>
+    left_join(box, by = c("game_id", "team_id")) |>
+    left_join(transmute(box, game_id, opponent_id = team_id, pk_goals = pp_goals, pk_chances = pp_chances),
+              by = c("game_id", "opponent_id")) |>
+    mutate(
+      won = gf > ga,
+      decided = case_when(
+        status == "Final" ~ "regulation",
+        str_detect(status, "SO") ~ "shootout",
+        .default = "overtime"
+      ),
+      # 3 for a regulation win, 2 for an overtime or shootout win, 1 for losing late.
+      points = case_when(
+        won & decided == "regulation" ~ 3L,
+        won ~ 2L,
+        decided != "regulation" ~ 1L,
+        .default = 0L
+      )
+    ) |>
+    arrange(date, game_id)
+}
+
+# Order teams by the league's tiebreakers: points, fewer games, regulation wins,
+# regulation plus overtime wins, all wins, goal difference, goals for.
+# (The head-to-head step is left out. It comes after all wins.)
+rank_teams <- function(tbl) {
+  arrange(tbl, desc(points), gp, desc(rw), desc(rw + otw), desc(rw + otw + sow),
+          desc(gf - ga), desc(gf))
+}
+
+standings <- function(results) {
+  results |>
+    filter(game_type == "regular") |>
+    summarise(
+      gp = n(),
+      rw = sum(won & decided == "regulation"),
+      otw = sum(won & decided == "overtime"),
+      sow = sum(won & decided == "shootout"),
+      otl = sum(!won & decided != "regulation"),
+      rl = sum(!won & decided == "regulation"),
+      points = sum(points),
+      across(c(gf, ga, shots, shots_against, xg, xga, pp_goals, pp_chances, pk_goals, pk_chances,
+               faceoff_wins, faceoff_attempts), \(v) sum(v, na.rm = TRUE)),
+      last_five = str_c(if_else(tail(won, 5), "W", if_else(tail(decided, 5) == "regulation", "L", "O")), collapse = ""),
+      .by = c(season, team_id)
+    ) |>
+    mutate(
+      xg_share = xg / (xg + xga),
+      pp_pct = pp_goals / pp_chances,
+      pk_pct = 1 - pk_goals / pk_chances,
+      faceoff_pct = faceoff_wins / faceoff_attempts
+    ) |>
+    left_join(select(teams, team_id, conference), by = "team_id") |>
+    mutate(conference = if_else(season >= first_conference_season, conference, "League")) |>
+    group_split(season, conference) |>
+    map(\(g) mutate(rank_teams(g), rank = row_number())) |>
+    list_rbind()
+}

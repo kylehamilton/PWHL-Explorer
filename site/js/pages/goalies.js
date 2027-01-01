@@ -1,0 +1,63 @@
+// Goalies: the list, and one page each.
+import { h, fmt, table, card, stats, day, csvButton, tip, select } from '../ui.js';
+import { app, inSeason, load, team, to, seasonLabel } from '../data.js';
+import { playerLink, teamLink } from '../metrics.js';
+import { shotExplorer } from '../charts.js';
+import { badge, portrait } from '../theme.js';
+
+const LEVEL = { low: 'Low danger', medium: 'Medium danger', high: 'High danger' };
+const link = (g) => h('a', { class: 'who', href: to('goalie', g.id) }, badge(team(g.team)), g.name);
+const COLS = [
+  { key: 'name', label: 'Goalie', name: true, cell: link }, { key: 'team', label: 'Team', left: true, get: (g) => team(g.team).abbr }, { key: 'gp', label: 'GP', long: 'Games played' },
+  { key: 'minutes', label: 'Min', long: 'Minutes', fmt: fmt.n }, { key: 'shots_against', label: 'SA', long: 'Shots against' }, { key: 'saves', label: 'SV', long: 'Saves' }, { key: 'save_pct', label: 'SV%', long: 'Save percentage', fmt: fmt.sv },
+  { key: 'gaa', label: 'GAA', long: 'Goals against per 60 minutes', fmt: fmt.d2 }, { key: 'xg_against', label: 'xGA', long: 'Expected goals against', fmt: fmt.d1 }, { key: 'saved_above_xg', label: 'GSAx', long: 'Goals saved above expected', fmt: fmt.sign }];
+
+export async function render() {
+  const list = await inSeason('goalies.json');
+  const top = Math.max(...list.map((g) => Math.abs(g.saved_above_xg ?? 0)), 1);
+  const ranked = [...list].filter((g) => g.saved_above_xg !== null).sort((a, b) => b.saved_above_xg - a.saved_above_xg);
+  const cols = app.analyst ? COLS : COLS.filter((c) => !['minutes', 'xg_against', 'shots_against'].includes(c.key)).map((c) => (c.key === 'saved_above_xg' ? { ...c, label: 'Goals saved' } : c));
+  const bar = (g) => {
+    const v = g.saved_above_xg, w = (50 * Math.abs(v)) / top;
+    return tip(h('li', { style: 'grid-template-columns:minmax(0,11em) minmax(0,1fr) 3.4em;align-items:center' }, link(g),
+      h('div', { style: 'position:relative;height:14px', 'aria-hidden': 'true' }, h('span', { style: 'position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--control)' }),
+        h('i', { style: `position:absolute;top:0;height:14px;width:${w}%;${v >= 0 ? 'left:50%;border-radius:0 4px 4px 0;background:var(--cool)' : `left:${50 - w}%;border-radius:4px 0 0 4px;background:var(--warm)`}` })),
+      h('b', { class: 'num', style: 'text-align:right' }, fmt.sign(v))), g.name, [`${fmt.sign(v)} goals saved above expected`, `${g.gp} games, ${fmt.sv(g.save_pct)} save percentage`]);
+  };
+  return {
+    title: 'Goalies', view: [
+      h('div', { class: 'titles' }, h('h1', null, 'Goalies'), h('p', { class: 'lead' }, 'Goals saved compares each goalie with an average one facing the same shots. Above zero is better.')),
+      card('Goals saved above expected', h('ul', { class: 'leaders' }, ranked.map(bar)), h('p', { class: 'soft small' }, 'Empty-net goals are left out.')),
+      card(`All goalies, ${seasonLabel(app.season)}`, table({ cols, rows: list, sort: 'saved_above_xg', caption: 'Regular season' }), h('div', null, csvButton(`pwhl-goalies-${app.season}`, COLS, list)))
+    ]
+  };
+}
+
+export async function renderOne({ ids: [id] }) {
+  const [list, season] = await Promise.all([inSeason('goalies.json'), inSeason('season.json')]);
+  const g = list.find((x) => x.id === id);
+  const picker = h('div', { class: 'controls' }, select('Goalie', [...(g ? [] : [['', 'Choose a goalie']]), ...[...list].sort((a, b) => a.name.localeCompare(b.name)).map((x) => [x.id, `${x.name} (${team(x.team).abbr})`])], id, (v) => { location.hash = to('goalie', v); }));
+  if (!g) {
+    const found = [];
+    for (const x of app.meta.seasons) { const hit = (await load(x.id + '/goalies.json')).find((q) => q.id === id); if (hit) found.push([x, hit]); }
+    return { title: 'Goalie', view: [h('h1', null, found[0]?.[1].name || 'Goalie not found'), h('p', { class: 'lead' }, `No regular-season games in ${seasonLabel(app.season)}.`),
+      found.length ? h('div', { class: 'btns' }, found.map(([x]) => h('a', { class: 'btn', href: `#goalie-${id}` + (x.id === app.meta.season ? '' : '-s' + x.id) }, `See ${x.label}`))) : null, picker] };
+  }
+  const more = await inSeason(`goalies/${id}.json`);
+  const danger = season.danger.map((l) => { const m = more.danger.find((x) => x.danger === l.danger) || { shots: 0, goals: 0 }; return { level: l.danger, ...m, rate: m.shots ? 1 - m.goals / m.shots : null, league: 1 - l.goals / l.shots }; });
+  const v = g.saved_above_xg;
+  const words = v >= 1 ? `She has saved about ${fmt.d1(v)} more goals than an average goalie would have on the same shots.` : v <= -1 ? `She has allowed about ${fmt.d1(-v)} more goals than an average goalie would have on the same shots.` : 'She has been about average for the shots she has faced.';
+  const cols = [{ key: 'date', label: 'Date', name: true, nowrap: true, cell: (r) => h('a', { href: to('game', r.game_id) }, day(r.date)) }, { key: 'opponent', label: 'Opponent', left: true, get: (r) => (r.home ? 'vs ' : 'at ') + team(r.opponent).city },
+    { key: 'saves', label: 'SV', long: 'Saves' }, { key: 'goals_against', label: 'GA', long: 'Goals against' }, { key: 'shots_against', label: 'SA', long: 'Shots against' }, ...(app.analyst ? [{ key: 'xg_against', label: 'xGA', long: 'Expected goals against', fmt: fmt.d2 }] : []), { key: 'minutes', label: 'Time', long: 'Minutes', fmt: fmt.clock, raw: (r) => r.minutes }];
+  return {
+    title: g.name, team: team(g.team), view: [picker,
+      h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'profile' }, portrait(g, team(g.team)), h('div', { class: 'titles' }, h('p', { class: 'soft' }, teamLink(g.team, true), ', goalie'), h('h1', null, g.name)), h('p', { class: 'lead' }, words)),
+        stats([['Games', g.gp], ['Save percentage', fmt.sv(g.save_pct)], ['Goals against per 60', fmt.d2(g.gaa)], ['Goals saved', fmt.sign(v)]])),
+      h('div', { class: 'grid wide-narrow' }, card('Shots she has faced', shotExplorer(more.shots, more.games, { goalie: true })),
+        h('div', { class: 'stack' }, card('Saves by danger', h('p', { class: 'soft' }, 'High-danger shots score at least 12% of the time on average. Low-danger shots score under 5%.'),
+          danger.map((d) => h('div', { class: 'meter' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, LEVEL[d.level]), h('span', null, d.shots ? `Stopped ${fmt.pct(d.rate)} of ${d.shots}` : 'No shots')),
+            h('div', { class: 'bar', 'aria-hidden': 'true', style: 'position:relative' }, h('i', { style: `width:${100 * (d.rate ?? 0)}%` }), h('span', { style: `position:absolute;left:${100 * d.league}%;top:-4px;height:18px;width:3px;background:var(--ink);box-shadow:0 0 0 1px var(--card)` })),
+            h('span', { class: 'soft small' }, `League average ${fmt.pct(d.league)}`)))),
+        card('Game log', table({ cols, rows: more.games, sort: 'date', limit: 8 }), h('div', null, csvButton(`${g.name.replace(/\W+/g, '-').toLowerCase()}-${app.season}`, cols, more.games)))))]
+  };
+}

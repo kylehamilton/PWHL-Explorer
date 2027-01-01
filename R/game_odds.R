@@ -1,0 +1,218 @@
+# Win odds and playoff odds.
+#
+# Three models set the win odds: Elo (the default, in elo.R), goal ratings with
+# Poisson scores (here), and a regression on game variables (game_regression.R).
+# The first two also simulate the rest of the season.
+#
+# The goal ratings work like this.
+# Each team gets one rating: how many goals better than average it is per game.
+# Ratings come from goal and xG margins, adjusted for opponents and home ice,
+# and are pulled toward a prior so a hot first week does not run away with it.
+
+# Goal margin and xG margin for each finished game, from the home side.
+game_margins <- function(results) {
+  results |>
+    filter(home) |>
+    transmute(season, game_id, date, home_id = team_id, away_id = opponent_id,
+              goal_margin = if_else(decided == "shootout", 0L, gf - ga),
+              xg_margin = xg - xga, total = gf + ga - (decided == "shootout"),
+              home_win = won, decided)
+}
+
+# Ridge regression with a prior mean, solved exactly.
+# w: weight on goals, with the rest on xG. k: games of prior belief.
+# sigma: how much one game's margin bounces around.
+rate_teams <- function(margins, prior, w, k, home_edge, sigma = 2) {
+  ids <- teams$team_id
+  start <- setNames(rep(0, length(ids)), ids)
+  start[names(prior)] <- prior
+  if (nrow(margins) == 0) {
+    return(list(rating = start, cov = diag(sigma^2 / k, length(ids))))
+  }
+  X <- matrix(0, nrow(margins), length(ids), dimnames = list(NULL, ids))
+  X[cbind(seq_len(nrow(X)), match(margins$home_id, ids))] <- 1
+  X[cbind(seq_len(nrow(X)), match(margins$away_id, ids))] <- -1
+  y <- w * margins$goal_margin + (1 - w) * margins$xg_margin
+  precision <- solve(crossprod(X) + diag(k, length(ids)))
+  resid <- y - home_edge - X %*% start
+  rating <- as.vector(start + precision %*% crossprod(X, resid))
+  list(rating = setNames(rating, ids), cov = precision * sigma^2)
+}
+
+# Chance of each result from two Poisson scores.
+result_odds <- function(margin, total) {
+  lh <- pmax((total + margin) / 2, 0.3)
+  la <- pmax((total - margin) / 2, 0.3)
+  goals <- 0:15
+  map2(lh, la, \(h, a) {
+    p <- outer(dpois(goals, h), dpois(goals, a))
+    c(home_reg = sum(p[lower.tri(p)]), tie = sum(diag(p)), away_reg = sum(p[upper.tri(p)]))
+  }) |>
+    map(\(p) as_tibble_row(p / sum(p))) |>
+    list_rbind() |>
+    # Overtime and shootouts are close to a coin flip.
+    mutate(home_win = home_reg + tie / 2)
+}
+
+# Rate teams before each game day of a season, using only earlier games.
+walk_forward <- function(margins, season, w, k, carry) {
+  past <- filter(margins, season < .env$season)
+  edge <- mean(past$goal_margin)
+  total <- mean(past$total)
+  last <- filter(past, season == .env$season - 1)
+  prior <- if (nrow(last)) carry * rate_teams(last, c(), w, 4, edge)$rating else c()
+  now <- filter(margins, season == .env$season)
+
+  map(sort(unique(now$date)), \(day) {
+    r <- rate_teams(filter(now, date < day), prior, w, k, edge)$rating
+    today <- filter(now, date == day)
+    m <- r[as.character(today$home_id)] - r[as.character(today$away_id)] + edge
+    bind_cols(select(today, season, game_id, date, home_id, away_id, home_win_actual = home_win),
+              rating_gap = unname(m) - edge, result_odds(unname(m), total))
+  }) |>
+    list_rbind()
+}
+
+log_loss <- function(y, p) -mean(y * log(p) + (1 - y) * log(1 - p))
+
+tune_game_model <- function(margins, seasons) {
+  # A short list on purpose: a few hundred games cannot support fine tuning.
+  expand_grid(w = c(0.25, 0.5, 0.75), k = c(25, 40, 80), carry = c(0, 0.3, 0.6)) |>
+    mutate(loss = pmap_dbl(list(w, k, carry), \(w, k, carry) {
+      p <- map(seasons, \(s) walk_forward(margins, s, w, k, carry)) |> list_rbind()
+      log_loss(p$home_win_actual, p$home_win)
+    })) |>
+    slice_min(loss, n = 1, with_ties = FALSE)
+}
+
+current_ratings <- function(margins, season, params) {
+  past <- filter(margins, season < .env$season)
+  edge <- mean(past$goal_margin)
+  last <- filter(past, season == .env$season - 1)
+  prior <- if (nrow(last)) params$carry * rate_teams(last, c(), params$w, 4, edge)$rating else c()
+  sigma <- sd(params$w * past$goal_margin + (1 - params$w) * past$xg_margin)
+  out <- rate_teams(filter(margins, season == .env$season), prior, params$w, params$k, edge, sigma)
+  c(out, edge = edge, total = mean(past$total))
+}
+
+# Every model's odds for games still to come.
+win_odds <- function(schedule, season, elo, ratings, inputs, regression) {
+  left <- schedule |>
+    filter(season == .env$season, !final) |>
+    arrange(date, game_id)
+  if (nrow(left) == 0) return(tibble())
+  h <- as.character(left$home_id)
+  a <- as.character(left$away_id)
+  now <- inputs[match(left$game_id, inputs$game_id), ]
+  tibble(
+    game_id = left$game_id,
+    home_win = elo_expected(unname(elo$rating[h]), unname(elo$rating[a]), elo$edge),
+    ratings = result_odds(unname(ratings$rating[h] - ratings$rating[a]) + ratings$edge, ratings$total)$home_win,
+    regression = predict_games(now, regression)
+  ) |>
+    rename_with(\(x) paste0("home_win", model_endings[paste0("win_", x)]), c(ratings, regression))
+}
+
+# Play out the rest of the schedule many times and count who makes the playoffs.
+# play_game decides one game in every simulated season at once. It comes from
+# play_with_ratings (below) or play_with_elo (in elo.R).
+simulate_season <- function(table, schedule, season, play_game, n = settings$n_season_sims) {
+  left <- filter(schedule, season == .env$season, !final, game_type == "regular") |> arrange(date, game_id)
+  ids <- table$team_id
+  start <- \(values) matrix(values, length(ids), n, dimnames = list(ids, NULL))
+  pts <- start(table$points)
+  rw <- start(table$rw)
+  wins <- start(table$rw + table$otw + table$sow)
+  gd <- start(table$gf - table$ga)
+
+  for (i in seq_len(nrow(left))) {
+    h <- as.character(left$home_id[i])
+    a <- as.character(left$away_id[i])
+    g <- play_game(h, a)
+    pts[h, ] <- pts[h, ] + if_else(g$home, if_else(g$late, 2, 3), if_else(g$late, 1, 0))
+    pts[a, ] <- pts[a, ] + if_else(g$home, if_else(g$late, 1, 0), if_else(g$late, 2, 3))
+    rw[h, ] <- rw[h, ] + (g$home & !g$late)
+    rw[a, ] <- rw[a, ] + (!g$home & !g$late)
+    wins[h, ] <- wins[h, ] + g$home
+    wins[a, ] <- wins[a, ] + !g$home
+    gd[h, ] <- gd[h, ] + g$margin
+    gd[a, ] <- gd[a, ] - g$margin
+  }
+
+  # One number that sorts by points, regulation wins, wins, then goal difference.
+  key <- pts * 1e6 + rw * 1e4 + wins * 1e2 + gd + matrix(runif(length(pts)), nrow(pts)) * 0.5
+  place <- matrix(0L, length(ids), n)
+  for (conf in unique(table$conference)) {
+    rows <- which(table$conference == conf)
+    place[rows, ] <- apply(-key[rows, , drop = FALSE], 2, rank, ties.method = "first")
+  }
+
+  tibble(
+    team_id = ids,
+    playoff_odds = rowMeans(place <= 4),
+    first_odds = rowMeans(place == 1),
+    points_mean = rowMeans(pts),
+    points_median = apply(pts, 1, median),
+    points_low = apply(pts, 1, quantile, 0.1, type = 1),
+    points_high = apply(pts, 1, quantile, 0.9, type = 1)
+  )
+}
+
+# Ratings are uncertain, so each simulated season draws its own set.
+play_with_ratings <- function(ratings, n = settings$n_season_sims) {
+  set.seed(settings$seed)
+  root <- chol(ratings$cov + diag(1e-9, nrow(ratings$cov)))
+  draws <- ratings$rating + t(root) %*% matrix(rnorm(length(ratings$rating) * n), ncol = n)
+  rownames(draws) <- names(ratings$rating)
+  function(h, a) {
+    m <- draws[h, ] - draws[a, ] + ratings$edge
+    gh <- rpois(n, pmax((ratings$total + m) / 2, 0.3))
+    ga <- rpois(n, pmax((ratings$total - m) / 2, 0.3))
+    late <- gh == ga
+    home <- if_else(late, runif(n) < 0.5, gh > ga)
+    list(home = home, late = late, margin = if_else(late, if_else(home, 1, -1), gh - ga))
+  }
+}
+
+# Pretend it is partway through a finished season and simulate the rest.
+# make_play(margins so far, season) returns a play_game function.
+backtest_standings <- function(results, schedule, season, share, make_play) {
+  dates <- schedule |>
+    filter(season == .env$season, game_type == "regular") |>
+    pull(date) |>
+    sort()
+  as_of <- dates[ceiling(length(dates) * share)]
+  known <- filter(results, date <= as_of)
+  actual <- standings(results) |> filter(season == .env$season)
+  sim <- simulate_season(
+    standings(known) |> filter(season == .env$season),
+    mutate(schedule, final = final & date <= as_of),
+    season, make_play(game_margins(known), season), n = 4000
+  )
+  sim |>
+    inner_join(select(actual, team_id, actual_points = points, rank), by = "team_id") |>
+    mutate(season = .env$season, share = share)
+}
+
+# Every model's odds for games it was not fitted on. Each season is predicted
+# with settings and coefficients from earlier seasons only.
+holdout_games <- function(margins, results, games, schedule, rated_seasons) {
+  map(rated_seasons[-1], \(s) {
+    before <- rated_seasons[rated_seasons < s]
+    base <- mean(filter(margins, season < s)$home_win)
+    p <- tune_game_model(margins, before)
+    e <- tune_elo(margins, before)
+    ratings <- walk_forward(margins, s, p$w, p$k, p$carry)
+    elo <- run_elo(margins, e$K, e$carry)$games
+    table <- game_table(results, games, schedule, fit_priors(filter(skater_seasons(games), season < s)),
+                        rating_gaps(margins, schedule, c(before, s), p)) |>
+      filter(played == 1)
+    fit <- fit_game_regression(filter(table, season %in% before))
+    now <- filter(table, season == s)
+    ratings |>
+      transmute(season, game_id, y = home_win_actual, base = base, ratings = home_win) |>
+      left_join(select(elo, game_id, elo = home_win), by = "game_id") |>
+      left_join(tibble(game_id = now$game_id, regression = predict_games(now, fit)), by = "game_id")
+  }) |>
+    list_rbind()
+}

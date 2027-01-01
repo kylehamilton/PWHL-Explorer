@@ -1,0 +1,6 @@
+.Rhistory
+.RData
+.Rproj.user
+site/data_new/
+site/data_old/
+.DS_Store

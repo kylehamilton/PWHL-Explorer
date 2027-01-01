@@ -1,0 +1,102 @@
+# Daily: download, check, score, project, export.
+# Run with: Rscript update.R
+
+invisible(lapply(list.files("R", full.names = TRUE), source))
+
+started <- Sys.time()
+season <- current_season()
+live <- settings$data_dir
+force <- Sys.getenv("FORCE") == "true"
+message("Updating ", season_label(season))
+
+if (!file.exists("models/models.rds")) {
+  stop("No saved models. Run fit_models.R first.", call. = FALSE)
+}
+models <- readRDS("models/models.rds")
+
+raw <- load_raw(first_season:season)
+d <- clean_all(raw)
+
+# Early in the season there is a schedule but no games yet.
+if (!any(d$events$season == season)) {
+  message("No games yet this season. Nothing to update.")
+  quit(save = "no", status = 0)
+}
+
+# Skip the work if no games were added. Set FORCE=true to rebuild anyway.
+meta_file <- file.path(live, "meta.json")
+if (file.exists(meta_file) && !force) {
+  old <- jsonlite::read_json(meta_file)
+  n_now <- n_distinct(d$events$game_id[d$events$season == season])
+  if (old$season == season && old$games_included == n_now) {
+    message("No new games since the last update. Nothing to do.")
+    quit(save = "no", status = 0)
+  }
+}
+
+message("Checking the data")
+checks <- check_data(d, season, live)
+
+message("Scoring shots and building tables")
+# Two copies of the data: one scored by each xG model.
+smooth <- d
+smooth$shots <- add_xg(d$shots, models$xg_smooth) |> balance_seasons()
+d$shots <- add_xg(d$shots, models$xg) |> balance_seasons()
+games <- skater_games(d)
+seasons_tbl <- skater_seasons(games)
+results <- team_results(d)
+margins <- game_margins(results)
+
+message("Projecting players")
+team_left <- team_games(d$schedule, season)
+projections <- project_players(
+  history = seasons_tbl,
+  team_left = team_left,
+  priors = models$projection$priors,
+  season = season,
+  decay = models$projection$decay,
+  drift = models$projection$drift
+)
+second_projections <- games |>
+  player_snapshot(d$schedule, d$birth_dates, season, max(games$date), models$projection$priors,
+                  models$projection$decay) |>
+  project_with_regression(team_left, models$projection$regression)
+
+message("Simulating the rest of the season")
+elo <- run_elo(margins, models$game$elo$K, models$game$elo$carry, until = season)
+ratings <- current_ratings(margins, season, models$game$ratings)
+table_now <- standings(results) |> filter(season == .env$season)
+rated_seasons <- sort(setdiff(union(unique(margins$season), season), first_season))
+inputs <- game_table(results, games, d$schedule, models$projection$priors,
+                     rating_gaps(margins, d$schedule, rated_seasons, models$game$ratings))
+simulate <- \(play) simulate_season(table_now, d$schedule, season, play)
+strength <- tibble(team_id = teams$team_id, elo = unname(elo$rating), rating = unname(ratings$rating))
+extras <- list(
+  projections = projections,
+  projections_2 = second_projections,
+  upcoming = win_odds(d$schedule, season, elo, ratings, inputs, models$game$regression),
+  odds = simulate(play_with_elo(elo)) |>
+    add_model(simulate(play_with_ratings(ratings)), "team_id", model_endings[["playoffs_ratings"]]) |>
+    left_join(strength, by = "team_id")
+)
+
+message("Writing files")
+staging <- paste0(live, "_new")
+unlink(staging, recursive = TRUE)
+dir.create(staging, recursive = TRUE)
+export_season(d, smooth, season, staging, extras)
+
+# Past seasons do not change, so reuse them unless this is a full rebuild.
+for (s in setdiff(unique(d$events$season), season)) {
+  done <- file.path(live, s)
+  if (dir.exists(done) && !force) {
+    file.copy(done, staging, recursive = TRUE)
+  } else {
+    message("  rebuilding ", season_label(s))
+    export_season(d, smooth, s, staging)
+  }
+}
+export_meta(d, season, models, checks, staging)
+publish(staging, live)
+
+message("Done in ", round(as.numeric(difftime(Sys.time(), started, units = "secs"))), " seconds")

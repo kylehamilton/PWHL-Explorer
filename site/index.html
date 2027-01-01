@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PWHL Explorer</title>
+<meta name="description" content="Player statistics, shot maps, game replays and projections for the Professional Women's Hockey League, updated daily.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/style.css">
+<script>
+// Set light or dark before the page draws, so it does not flash.
+try { document.documentElement.dataset.look = localStorage.getItem('look') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch { /* private window */ }
+if (document.documentElement.dataset.look === 'auto') document.documentElement.dataset.look = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-row">
+    <a class="brand" href="#league">PWHL Explorer</a>
+    <nav aria-label="Main" id="nav"></nav>
+    <div class="top-tools">
+      <label class="season"><span>Season</span> <select id="season"></select></label>
+      <button type="button" class="options-button" id="options-button" aria-expanded="false" aria-controls="options">Options</button>
+      <div id="options" class="options" role="group" aria-label="Options" hidden></div>
+    </div>
+  </div>
+  <div class="stripe" id="stripe" aria-hidden="true"></div>
+</header>
+<div class="in-use" id="in-use" hidden></div>
+<main id="main" tabindex="-1"><p class="loading">Loading the latest numbers…</p></main>
+<footer class="foot">
+  <p id="updated"></p>
+  <p>Unofficial. Not affiliated with the PWHL or its teams. Data from the league's public feed through <a href="https://fastrhockey.sportsdataverse.org/">fastRhockey</a>. <span id="about" hidden><a href="#methods">How the numbers are made</a>.</span></p>
+</footer>
+<div id="tip" role="presentation" hidden></div>
+<noscript><p class="loading">This site needs JavaScript to draw its charts and tables.</p></noscript>
+<script>
+// If the site's code never starts, say why instead of showing "Loading" forever.
+function pwhlHelp(text) { var p = document.querySelector('main .loading'); if (p) p.textContent = text; }
+if (location.protocol === 'file:') pwhlHelp('This page was opened straight from a folder, and browsers block that. Run preview.R, then go to http://127.0.0.1:4321 in your browser.');
+</script>
+<script type="module" src="js/main.js" onerror="if (location.protocol !== 'file:') pwhlHelp('The file js/main.js did not load. Unzip the whole folder first, run preview.R from inside it, then reload this page.')"></script>
+</body>
+</html>

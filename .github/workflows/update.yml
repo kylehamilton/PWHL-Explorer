@@ -1,0 +1,87 @@
+name: Update and publish
+
+on:
+  schedule:
+    # Times are UTC. fastRhockey's files were last refreshed around 17:00 UTC,
+    # so this runs at 18:30 (10:30 am Pacific in winter), with a second try later.
+    - cron: "30 18 * * *"
+    - cron: "30 22 * * *"
+  push:
+    branches: [main]
+    paths: ["site/**"]
+  workflow_dispatch:
+    inputs:
+      refit:
+        description: Refit the models and rebuild every season
+        type: boolean
+        default: false
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  update:
+    # Changes you push yourself only need publishing.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+
+      - name: Refit models (Mondays, or on request)
+        id: refit
+        run: |
+          if [ ! -f models/models.rds ] || [ "${{ inputs.refit }}" = "true" ] || \
+             { [ "$(date -u +%u)" = "1" ] && [ "${{ github.event.schedule }}" = "30 18 * * *" ]; }; then
+            Rscript fit_models.R
+            echo "force=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update data
+        run: Rscript update.R
+        env:
+          FORCE: ${{ steps.refit.outputs.force }}
+
+      - name: Save changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data models
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update data $(date -u +%F)"
+          git push
+
+  publish:
+    needs: update
+    if: ${{ !cancelled() && (needs.update.result == 'success' || needs.update.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}   # includes the data saved a moment ago
+      - name: List player photos
+        run: |
+          { ls site/photos | grep -iE '^[0-9]+\.(jpg|jpeg|png|webp)$' || true; } | jq -R . | jq -s . > site/photos/list.json
+          cat site/photos/list.json
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
