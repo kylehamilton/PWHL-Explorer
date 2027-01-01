@@ -5,6 +5,7 @@ Description: Lists the packages the update needs, so GitHub Actions can install 
 Depends: R (>= 4.2)
 Imports:
     brms,
+    digest,
     dplyr (>= 1.1.0),
     fastRhockey (>= 1.0.0),
     glmnet,

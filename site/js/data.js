@@ -30,15 +30,18 @@ function swap(node, on) {
 }
 
 const cache = new Map();
-export function load(path) {
-  if (!cache.has(path)) {
+export function load(path, xg) {
+  // A shared rating is local to its player list, including in fan mode.
+  const key = xg === undefined ? path : path + ':' + xg;
+  if (!cache.has(key)) {
     const on = picked();
-    cache.set(path, fetch('data/' + path).then((r) => {
+    if (xg !== undefined) { on.delete(app.picks.xg); if (xg) on.add(xg); }
+    cache.set(key, fetch('data/' + path).then((r) => {
       if (!r.ok) throw new Error(path + ' did not load (' + r.status + ')');
       return r.json();
-    }).then((x) => swap(x, on)).catch((e) => { cache.delete(path); throw e; }));
+    }).then((x) => swap(x, on)).catch((e) => { cache.delete(key); throw e; }));
   }
-  return cache.get(path);
+  return cache.get(key);
 }
 export const forget = () => cache.clear();
 
@@ -62,8 +65,8 @@ export const team = (id) => app.teams.get(id) || { id, abbr: '–', city: 'Unkno
 // Links keep the season you are looking at: #player-34, or #player-34-s2026.
 export const to = (...parts) => '#' + parts.join('-') + (isCurrent() ? '' : '-s' + app.season);
 
-export async function players() {
-  const list = await inSeason('players.json');
+export async function players(xg) {
+  const list = await load(app.season + '/players.json', xg);
   if (!list.byId) Object.defineProperty(list, 'byId', { value: new Map(list.map((p) => [p.id, p])) });
   return list;
 }

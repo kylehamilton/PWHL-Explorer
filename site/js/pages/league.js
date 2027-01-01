@@ -8,7 +8,7 @@ import { gameCard } from './games.js';
 import { playoffStatus } from '../schedule.js';
 
 // A letter for the eye, and the full words for screen readers.
-const MARKS = { clinched: ['x', 'ok', 'clinched a playoff place'], eliminated: ['e', 'limit', 'out of the playoffs'] };
+const MARKS = { clinched: ['x', 'ok', 'clinched a playoff place'], eliminated: ['e', 'limit', 'out of the playoffs'], pending: ['?', 'watch', 'qualification depends on a head-to-head tiebreak'] };
 const mark = (st) => {
   const m = MARKS[st?.state];
   return m ? h('span', { class: 'chip ' + m[1] }, h('span', { 'aria-hidden': 'true' }, m[0]), h('span', { class: 'vh' }, m[2])) : null;
@@ -19,7 +19,7 @@ const markKey = (rows, status) => {
 };
 export const standingsTable = (rows, title, status = null) => table({
   caption: title, sort: 'rank', desc: false, rows,
-  rowClass: (r) => (r.rank === 4 ? 'cut' : null),
+  rowClass: (r, i, by, down) => (by === 'rank' && !down && r.rank === 4 && status?.get(r.id)?.state !== 'pending' ? 'cut' : null),
   cols: [
     { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).name, cell: (r) => {
       const st = status?.get(r.id);
@@ -35,8 +35,9 @@ export const standingsTable = (rows, title, status = null) => table({
     { key: 'diff', label: 'Diff', long: 'Goal difference', get: (r) => r.gf - r.ga, fmt: fmt.signN },
     ...(app.analyst ? [{ key: 'xg_share', label: 'xG%', long: 'Share of expected goals', fmt: fmt.pct }] : []),
     { key: 'last_five', label: 'Last 5', long: 'Last five games, oldest first. O is an overtime or shootout loss', fixed: true },
-    { key: 'rank', label: 'Rank', long: 'Rank, with the league tiebreakers' },
-    ...(isCurrent() ? [{ key: 'playoff_odds', label: 'Playoffs', long: 'Chance of making the playoffs', fmt: fmt.odds }] : [])
+    { key: 'rank', label: 'Rank', long: 'Rank excluding head-to-head tiebreaks' },
+    ...(isCurrent() ? [{ key: 'playoff_odds', label: 'Playoffs', long: 'Chance of making the playoffs',
+      get: (r) => status?.get(r.id)?.state === 'pending' ? null : r.playoff_odds, fmt: fmt.odds }] : [])
   ]
 });
 
@@ -112,7 +113,7 @@ export async function render() {
         h('div', { class: 'games strip', tabindex: 0, role: 'region', 'aria-label': 'Results' }, shown.map(gameCard))),
       next.length ? h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Coming up'),
         h('div', { class: 'games strip', tabindex: 0, role: 'region', 'aria-label': 'Upcoming games' }, next.slice(0, 4).map(gameCard)), h('a', { href: to('predictions') }, 'All win odds')) : null,
-      h('div', { class: 'stack' }, groups.map((g) => h('section', { class: 'card' }, h('h2', null, g === 'League' ? 'Standings' : `${g}ern Conference`), standingsTable(table_.filter((t) => t.conference === g), g === 'League' ? 'Regular season' : 'The top four, above the line, make the playoffs.', status), markKey(table_.filter((t) => t.conference === g), status)))),
+      h('div', { class: 'stack' }, groups.map((g) => h('section', { class: 'card' }, h('h2', null, g === 'League' ? 'Standings' : `${g}ern Conference`), standingsTable(table_.filter((t) => t.conference === g), g === 'League' ? 'Regular season' : 'The top four by rank make the playoffs.', status), markKey(table_.filter((t) => t.conference === g), status)))),
       h('div', { class: 'grid three' }, leaders(list), hot(list), isCurrent() ? milestones(list) : null),
       chances(list)
     ]

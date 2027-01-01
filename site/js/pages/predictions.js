@@ -13,7 +13,9 @@ const statusChip = (st) => {
   if (!st) return null;
   if (st.state === 'clinched') return h('span', { class: 'chip ok' }, 'Clinched');
   if (st.state === 'eliminated') return h('span', { class: 'chip limit' }, 'Eliminated');
-  return h('span', { class: 'soft small num' }, `M# ${st.magic}`);
+  if (st.state === 'pending') return h('span', { class: 'chip watch' }, st.label);
+  const tip = 'Points needed to guarantee a playoff spot. Points dropped by rivals can lower this number. Ties are not counted as safe.';
+  return h('span', { class: 'soft small num', title: tip, 'aria-label': `Magic number ${st.magic}. ${tip}` }, `M# ${st.magic}`);
 };
 
 export async function render() {
@@ -45,9 +47,10 @@ export async function render() {
     const title = g === 'League' ? 'Standings' : `${g}ern Conference`;
     return card(title, h('ul', { class: 'leaders' }, set.map((r) => {
       const st = status.get(r.id);
+      const odds = st?.state === 'pending' ? null : r.playoff_odds;
       return h('li', null, h('span', { class: 'who' }, teamLink(r.id), st && st.state !== 'alive' ? statusChip(st) : null),
-        h('b', null, fmt.odds(r.playoff_odds)),
-        h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * r.playoff_odds}%;background:${teamColor(team(r.id))}` })));
+        h('b', null, fmt.odds(odds)),
+        odds == null ? null : h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * odds}%;background:${teamColor(team(r.id))}` })));
     })),
     dataTable('Projected points, magic numbers & schedule', [
       { key: 'id', label: 'Team', name: true, cell: (r) => team(r.id).city },

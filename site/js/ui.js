@@ -41,6 +41,15 @@ export const fmt = {
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   }
 };
+// Feed clocks assume every period is 20 minutes. Keep the event's period
+// at exact boundaries (e.g. a penalty at 0:00 and the next faceoff).
+export function gameClock(t, period, type = 'regular') {
+  const p = period || Math.min(type === 'playoffs' ? Infinity : 4, Math.floor(t / 1200) + 1);
+  const label = p <= 3 ? ['1st', '2nd', '3rd'][p - 1] : p === 4 ? 'OT' : `OT${p - 3}`;
+  const end = p > 3 && type === 'regular' ? 3900 : p * 1200;
+  return [label, fmt.clock((end - t) / 60)];
+}
+
 export const day = (iso, long) => {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('en-US', long
@@ -93,7 +102,7 @@ export function table({ cols, rows, caption, label, sort, desc = true, limit, ro
       type: 'button', class: 'sort', 'data-k': c.key, 'aria-label': c.long || c.label,
       onclick: () => { if (by === c.key) down = !down; else { by = c.key; down = !c.left && !c.name; } Object.assign(memory, { by, down }); draw(c.key); }
     }, c.label))));
-    const body = shown.map((r, i) => h('tr', { class: rowClass ? rowClass(r, i) : null, role: wrap ? 'row' : null }, cols.map((c) => {
+    const body = shown.map((r, i) => h('tr', { class: rowClass ? rowClass(r, i, by, down) : null, role: wrap ? 'row' : null }, cols.map((c) => {
       const v = value(c, r);
       const content = c.cell ? c.cell(r, i) : c.fmt ? c.fmt(v) : v ?? '–';
       return c.name ? h('th', { scope: 'row', class: 'name' + (c.nowrap ? ' nw' : ''), role: wrap ? 'rowheader' : null }, content) : h('td', { class: c.left ? 'l' : null, role: wrap ? 'cell' : null }, content);

@@ -1,6 +1,6 @@
 // Every chart on the site. Coordinates are in feet: the shooter attacks toward
 // x = 100, the goal line is at 89, and y is positive on the shooter's left.
-import { h, s, fmt, tip, showTip, hideTip, choices, dataTable, day } from './ui.js';
+import { h, s, fmt, tip, showTip, hideTip, choices, dataTable, day, gameClock } from './ui.js';
 import { app, team, to } from './data.js';
 import { teamColor } from './theme.js';
 
@@ -58,6 +58,7 @@ export function shotExplorer(shots, games, { goalie = false } = {}) {
     const g = info.get(x.game_id);
     const when = g ? `${day(g.date)} ${g.home ? 'vs' : 'at'} ${team(g.opponent).city}` : '';
     const bits = [`${shotName(x.type)} from ${x.ft} feet`];
+    if (x.t != null) bits.push(gameClock(x.t, x.period, g?.type).join(' '));
     if (app.analyst) bits.push(STRENGTH[x.strength]);
     if (x.empty_net) bits.push('empty net');
     else bits.push(app.analyst ? `xG ${fmt.d2(x.xg)}` : `scores about ${Math.max(1, Math.round(x.xg * 100))}% of the time`);
@@ -252,7 +253,7 @@ function spread(ends, gap, top, bottom) {
 }
 // least: the smallest top for the scale, so a quiet line is not blown up.
 export function trend({ series, label, tips, xLabels, tight = false, refLine, refLabel, dots = false, formatTick, least = 1 }) {
-  const n = series[0].v.length;
+  const n = Math.max(...series.map((q) => q.v.length));
   const vals = series.flatMap((q) => q.v).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
   const minV = vals.length ? Math.min(...vals) : 0, maxV = vals.length ? Math.max(...vals) : 1;
   const pad = Math.max((maxV - minV) * 0.12, tight ? 0.02 : 0.1);
@@ -262,7 +263,7 @@ export function trend({ series, label, tips, xLabels, tight = false, refLine, re
   const room = Math.max(74, 12 + 8 * Math.max(...series.map((q) => q.name.length)));
   return chart((w) => {
     const hgt = 200, left = formatTick ? 42 : 34, r = w - room, px = scale(0, Math.max(1, n - 1), left, r), py = scale(lo, hi, hgt - 26, 10);
-    const ends = spread(series.map((q) => ({ q, y: py(q.v[n - 1] ?? lo) })).sort((a, b) => a.y - b.y), 16, 10, hgt - 24);
+    const ends = spread(series.map((q) => ({ q, y: py(q.v.at(-1) ?? lo) })).sort((a, b) => a.y - b.y), 16, 10, hgt - 24);
     const ticks = lo < 0 || tight ? rangeTicks(lo, hi, 3) : niceTicks(hi, 3);
     const cross = s('line', { y1: 10, y2: hgt - 26, stroke: 'var(--soft)', visibility: 'hidden' });
     const xMarks = xLabels
@@ -276,7 +277,7 @@ export function trend({ series, label, tips, xLabels, tight = false, refLine, re
       xMarks,
       series.map((q) => [
         s('path', { d: q.v.map((v, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1)).join(''), fill: 'none', style: 'stroke:' + q.color, 'stroke-width': 2.5, 'stroke-dasharray': q.dash, 'stroke-linejoin': 'round' }),
-        dots || n === 1 ? q.v.map((v, i) => s('circle', { cx: px(i), cy: py(v), r: 3.5, style: 'fill:' + q.color })) : null
+        dots || q.v.length === 1 ? q.v.map((v, i) => s('circle', { cx: px(i), cy: py(v), r: 3.5, style: 'fill:' + q.color })) : null
       ]),
       refLine !== undefined && refLabel ? s('text', { class: 'halo', x: r - 2, y: py(refLine) - 4, 'text-anchor': 'end', 'font-size': 12 }, refLabel) : null,
       ends.map((e) => s('text', { class: 'strong', x: r + 7, y: e.y + 5 }, e.q.name)), cross);

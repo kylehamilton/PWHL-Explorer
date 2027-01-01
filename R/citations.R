@@ -3,6 +3,7 @@
 package_uses <- c(
   R = "The language everything runs in",
   dplyr = "Table work in every step",
+  digest = "Detects changes to source data and model inputs",
   tidyr = "Reshaping tables",
   purrr = "Repeating steps over seasons, teams and players",
   stringr = "Cleaning names, dates and venues",

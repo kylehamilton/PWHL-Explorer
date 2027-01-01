@@ -131,15 +131,8 @@ win_odds <- function(schedule, season, elo, ratings, inputs, regression, goal_dr
 # play_with_ratings (below), play_with_elo (elo.R) or play_with_goal_model (bayes.R).
 simulate_season <- function(table, schedule, season, play_game, n = settings$n_season_sims) {
   left <- filter(schedule, season == .env$season, !final, game_type == "regular") |> arrange(date, game_id)
-  # In the first week, some teams have not played yet. Start them at zero.
-  missing_ids <- setdiff(union(left$home_id, left$away_id), table$team_id)
-  if (length(missing_ids)) {
-    zeros <- tibble(team_id = missing_ids, points = 0L, rw = 0L, otw = 0L, sow = 0L, gf = 0L, ga = 0L) |>
-      left_join(select(teams, team_id, conference), by = "team_id")
-    if (season < first_conference_season) zeros$conference <- "League"
-    table <- bind_rows(table, zeros)
-  }
   ids <- table$team_id
+  stopifnot(all(c(left$home_id, left$away_id) %in% ids))
   start <- \(values) matrix(values, length(ids), n, dimnames = list(ids, NULL))
   pts <- start(table$points)
   rw <- start(table$rw)
@@ -160,12 +153,18 @@ simulate_season <- function(table, schedule, season, play_game, n = settings$n_s
     gd[a, ] <- gd[a, ] - g$margin
   }
 
-  # One number that sorts by points, regulation wins, wins, then goal difference.
-  key <- pts * 1e9 + rw * 1e6 + wins * 1e3 + (gd + 500) + matrix(runif(length(pts)), nrow(pts)) * 0.5
+  # Simulated late wins do not distinguish OT from shootouts. Use the full
+  # standings order when there are no simulated results left to break ties.
+  gp <- table$gp + tabulate(match(c(left$home_id, left$away_id), ids), nbins = length(ids))
+  key <- (pts * 100 - gp) * 1e9 + rw * 1e6 + wins * 1e3 + (gd + 500) + matrix(runif(length(pts)), nrow(pts)) * 0.5
   place <- matrix(0L, length(ids), n)
   for (conf in unique(table$conference)) {
     rows <- which(table$conference == conf)
-    place[rows, ] <- apply(-key[rows, , drop = FALSE], 2, rank, ties.method = "first")
+    if (all(gp[rows] == table$gp[rows])) {
+      place[rows, ] <- table$rank[rows]
+    } else {
+      place[rows, ] <- apply(-key[rows, , drop = FALSE], 2, rank, ties.method = "first")
+    }
   }
 
   tibble(
@@ -206,7 +205,7 @@ backtest_standings <- function(results, schedule, season, share, make_play) {
   known <- filter(results, date <= as_of)
   actual <- standings(results) |> filter(season == .env$season)
   sim <- simulate_season(
-    standings(known) |> filter(season == .env$season),
+    standings(known, schedule) |> filter(season == .env$season),
     mutate(schedule, final = final & date <= as_of),
     season, make_play(game_margins(known), season), n = 4000
   )

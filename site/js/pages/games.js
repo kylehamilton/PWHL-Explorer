@@ -1,5 +1,5 @@
 // Game replay: the list of games, and a play-by-play replay of each one.
-import { h, s, fmt, card, select, choices, day, showTip, hideTip, table, plural } from '../ui.js';
+import { h, s, fmt, card, select, choices, day, showTip, hideTip, table, plural, gameClock } from '../ui.js';
 import { app, inSeason, team, to, seasonLabel } from '../data.js';
 import { teamList, badge, distinctColors } from '../theme.js';
 import { chart, niceTicks, shotName } from '../charts.js';
@@ -44,7 +44,7 @@ export async function render() {
 // ---- One game ----
 const KINDS = [['shot', 'Shots', true], ['goal', 'Goals', true], ['blocked_shot', 'Blocked shots', false], ['hit', 'Hits', false], ['faceoff', 'Faceoffs', false]];
 
-function tell(e, g) {
+export function tell(e, g) {
   const t = team(e.team).city, who = e.player || 'Unknown';
   switch (e.event) {
     case 'goal': { const help = [e.player_two, e.player_three].filter(Boolean); return `Goal, ${t}: ${who}${help.length ? `, from ${help.join(' and ')}` : ', unassisted'}${e.strength === 'pp' ? ' (power play)' : e.strength === 'sh' ? ' (short-handed)' : ''}${e.empty_net ? ' (empty net)' : ''}`; }
@@ -53,7 +53,10 @@ function tell(e, g) {
     case 'hit': return `Hit, ${t}: ${who}${e.player_two ? ` on ${e.player_two}` : ''}`;
     // The feed lists the home player first. The team is the one that won.
     case 'faceoff': { const [win, lose] = e.team === g.home ? [e.player, e.player_two] : [e.player_two, e.player]; return `Faceoff, ${t}: ${win || 'Unknown'}${lose ? ` beat ${lose}` : ''}`; }
-    case 'penalty': return `Penalty, ${t}: ${e.player || 'bench'}, ${(e.penalty || 'penalty').toLowerCase()}${e.minutes ? ` (${plural(e.minutes, 'minute')})` : ''}`;
+    case 'penalty': {
+      const served = e.served_by && e.served_by_id !== e.player_id ? `, served by ${e.served_by}` : '';
+      return `Penalty, ${t}: ${e.player || 'bench'}, ${(e.penalty || 'penalty').toLowerCase()}${e.minutes ? ` (${plural(e.minutes, 'minute')})` : ''}${served}`;
+    }
     default: return e.event;
   }
 }
@@ -70,10 +73,12 @@ function fullRink(marks) {
       [-22, 22].map((y) => s('circle', { cx: k * 69, cy: y, r: 15, fill: 'none', stroke: 'var(--rink-soft)', 'stroke-width': 0.35 }))]), marks);
 }
 
-const periodLabel = (p) => (p <= 3 ? ['1st', '2nd', '3rd'][p - 1] : p === 4 ? 'OT' : `OT${p - 3}`);
-const eventTime = (e, fallback) => (e.period && e.clock ? `${periodLabel(e.period)} ${e.clock}` : fallback);
+export function matchesFilter(e, state) {
+  if (state.player) return [e.player, e.player_two, e.player_three, e.served_by].includes(state.player);
+  return !state.team || e.team === +state.team;
+}
 
-function buildBox(list, g) {
+export function buildBox(list, g) {
   const skaters = new Map();
   const teamTotals = new Map([g.away, g.home].map((id) => [id, { id, goals: 0, shots: 0, xg: 0, en_goals: 0, hits: 0, blocks: 0, fo: 0, pim: 0 }]));
   const getSkater = (name, teamId, id = null) => {
@@ -106,7 +111,11 @@ function buildBox(list, g) {
     } else if (e.event === 'penalty') {
       const mins = e.minutes || 0;
       if (tt) tt.pim += mins;
-      if (e.player) getSkater(e.player, e.team, e.player_id).pim += mins;
+      if (e.player) {
+        const p = getSkater(e.player, e.team, e.player_id);
+        p.pim += mins;
+        p.goalie = e.penalty_goalie;
+      }
     }
   }
   const summary = [g.away, g.home].map((id) => {
@@ -126,23 +135,13 @@ export async function renderOne({ ids: [id] }) {
   const [away, home] = [team(g.away), team(g.home)];
   const [cAway, cHome] = distinctColors([away, home]);
   const color = (id_) => (id_ === g.home ? cHome : cAway);
-  const end = Math.max(3600, ...events.map((e) => e.t));
-  const extra = g.type === 'playoffs' ? 1200 : 300; // regular-season overtime is five minutes
-  const clock = (t) => {
-    if (t >= end) return ['End', ''];
-    const p = t < 3600 ? Math.floor(t / 1200) : 3 + Math.floor((t - 3600) / (g.type === 'playoffs' ? 1200 : 1e9));
-    const left = p < 3 ? (p + 1) * 1200 - t : 3600 + (p - 2) * extra - t;
-    return [p < 3 ? ['1st', '2nd', '3rd'][p] : p === 3 ? 'OT' : `OT${p - 2}`, fmt.clock(Math.max(0, left) / 60)];
-  };
+  const end = Math.max(g.status === 'Final SO' ? 3900 : 3600, ...events.map((e) => e.t));
+  const clock = (t) => gameClock(t, null, g.type);
+  const eventTime = (e) => gameClock(e.t, e.period, g.type).join(' ');
 
   // Period start marks (supports multi-OT playoff games).
-  const periods = [[0, '1st'], [1200, '2nd'], [2400, '3rd']];
-  if (end > 3600) {
-    periods.push([3600, 'OT']);
-    if (g.type === 'playoffs') {
-      for (let t = 4800, n = 2; t < end; t += 1200, n++) periods.push([t, `OT${n}`]);
-    }
-  }
+  const periods = [];
+  for (let t = 0; t < end; t += 1200) periods.push([t, clock(t)[0]]);
 
   // Distinct players in this game for the player filter.
   const roster = new Map();
@@ -151,11 +150,12 @@ export async function renderOne({ ids: [id] }) {
     if (e.event === 'faceoff') {
       add(e.player, g.home);
       add(e.player_two, g.away);
-    } else if (e.event === 'blocked_shot') {
+    } else if (e.event === 'blocked_shot' || e.event === 'hit') {
       add(e.player, e.team);
       add(e.player_two, e.team === g.home ? g.away : g.home);
     } else {
       add(e.player, e.team);
+      if (e.event === 'penalty') add(e.served_by, e.team);
       if (e.event === 'goal') { add(e.player_two, e.team); add(e.player_three, e.team); }
     }
   }
@@ -163,11 +163,6 @@ export async function renderOne({ ids: [id] }) {
 
   const state = { t: end, on: Object.fromEntries(KINDS.map(([k, , on]) => [k, on])), recent: false, playing: false, speed: 60, team: '', player: '', boxTeam: g.away };
   const until = (t) => events.filter((e) => e.t <= t);
-  const matchesFilter = (e) => {
-    if (state.team && e.team !== +state.team) return false;
-    if (state.player && e.player !== state.player && e.player_two !== state.player && e.player_three !== state.player) return false;
-    return true;
-  };
   const total = (list, side, kind) => list.filter((e) => e.team === side && (kind === 'shots' ? e.event === 'shot' || e.event === 'goal' : e.event === kind)).length;
   const xgSum = (list, side) => list.reduce((a, e) => a + (e.team === side && e.xg ? e.xg : 0), 0);
 
@@ -178,7 +173,7 @@ export async function renderOne({ ids: [id] }) {
   // Rink
   const rinkBox = h('div');
   const drawRink = () => {
-    const list = until(state.t).filter((e) => state.on[e.event] && e.x !== null && (!state.recent || e.t > state.t - 300) && matchesFilter(e));
+    const list = until(state.t).filter((e) => state.on[e.event] && e.x !== null && (!state.recent || e.t > state.t - 300) && matchesFilter(e, state));
     const order = { faceoff: 0, hit: 1, blocked_shot: 2, shot: 3, goal: 4 };
     const marks = [...list].sort((a, b) => order[a.event] - order[b.event]).map((e) => {
       const c = color(e.team), x = e.x, y = -e.y, r = 1.4 + Math.min(e.xg ?? 0.1, 0.6) * 4.5;
@@ -188,7 +183,7 @@ export async function renderOne({ ids: [id] }) {
       else if (e.event === 'blocked_shot') m = s('path', { d: `M${x - 1.6} ${y - 1.6}L${x + 1.6} ${y + 1.6}M${x + 1.6} ${y - 1.6}L${x - 1.6} ${y + 1.6}`, stroke: c, 'stroke-width': 0.8, fill: 'none' });
       else if (e.event === 'hit') m = s('path', { d: `M${x} ${y - 2.1}L${x + 2} ${y + 1.6}H${x - 2}Z`, fill: 'var(--rink)', stroke: c, 'stroke-width': 0.6 });
       else m = s('rect', { x: x - 1.4, y: y - 1.4, width: 2.8, height: 2.8, fill: 'var(--rink)', stroke: c, 'stroke-width': 0.6 });
-      m.addEventListener('pointermove', (ev) => showTip(ev.clientX, ev.clientY, tell(e, g), [eventTime(e, clock(e.t).join(' '))]));
+      m.addEventListener('pointermove', (ev) => showTip(ev.clientX, ev.clientY, tell(e, g), [eventTime(e)]));
       m.addEventListener('pointerleave', hideTip);
       return m;
     });
@@ -254,25 +249,22 @@ export async function renderOne({ ids: [id] }) {
 
   // Event list
   const feed = h('ol', { class: 'feed', tabindex: 0, 'aria-label': 'Events, newest first' });
-  const inFeed = (e) => (e.event === 'penalty' || state.on[e.event]) && matchesFilter(e);
+  const inFeed = (e) => (e.event === 'penalty' || state.on[e.event]) && matchesFilter(e, state);
   const drawFeed = () => {
     const list = until(state.t).filter(inFeed).slice(-60).reverse();
     feed.replaceChildren(...(list.length ? list.map((e) => h('li', null, h('button', { type: 'button', onclick: () => { pause(); seek(e.t); } },
-      h('span', { class: 'num soft' }, eventTime(e, clock(Math.min(e.t, end - 0.01)).join(' '))), badge(team(e.team)), h('span', { class: e.event === 'goal' ? 'goal' : null }, tell(e, g))))) : [h('li', { class: 'soft', style: 'padding:10px 6px' }, 'Nothing matches.')]));
+      h('span', { class: 'num soft' }, eventTime(e)), badge(team(e.team)), h('span', { class: e.event === 'goal' ? 'goal' : null }, tell(e, g))))) : [h('li', { class: 'soft', style: 'padding:10px 6px' }, 'Nothing matches.')]));
   };
 
   // Box score (updates as the game plays)
   const boxWrap = h('div', { class: 'stack', style: 'gap:14px' });
   const boxNote = h('p', { class: 'soft small' });
   const boxSort = {};
-  const drawBox = () => {
+  const drawBox = (list = until(state.t)) => {
     // Keep the visitor's sort, keyboard focus and sideways scroll while the game plays.
     const focused = boxWrap.contains(document.activeElement) ? document.activeElement.dataset.k : null;
     const across = [...boxWrap.querySelectorAll('.scroll')].map((x) => x.scrollLeft);
-    const list = until(state.t);
     const { skaters, summary } = buildBox(list, g);
-    const over = state.t >= end;
-    boxNote.textContent = over ? 'Full-game totals from play-by-play events.' : `Totals through ${clock(state.t).join(' ')}.`;
     const teamCols = [
       { key: 'id', label: 'Team', name: true, cell: (r) => h('span', { class: 'who' }, badge(team(r.id)), team(r.id).city) },
       { key: 'goals', label: 'G', long: 'Goals (excluding shootout)' }, { key: 'shots', label: 'Shots', long: 'Shots on goal' },
@@ -283,7 +275,7 @@ export async function renderOne({ ids: [id] }) {
     ];
     const sideRows = skaters.filter((s_) => !state.boxTeam || s_.team === state.boxTeam);
     const skaterCols = [
-      { key: 'name', label: 'Skater', name: true, cell: (r) => (r.id ? h('a', { href: to('player', r.id) }, r.name) : r.name) },
+      { key: 'name', label: 'Player', name: true, cell: (r) => (r.id ? h('a', { href: to(r.goalie ? 'goalie' : 'player', r.id) }, r.goalie ? r.name + ' (G)' : r.name) : r.name) },
       ...(!state.boxTeam ? [{ key: 'team', label: 'Team', left: true, get: (r) => team(r.team).abbr }] : []),
       { key: 'goals', label: 'G', long: 'Goals' }, { key: 'assists', label: 'A', long: 'Assists' }, { key: 'points', label: 'P', long: 'Points' },
       { key: 'shots', label: 'Shots', long: 'Shots on goal' },
@@ -292,13 +284,16 @@ export async function renderOne({ ids: [id] }) {
     ];
     boxWrap.replaceChildren(
       table({ rows: summary, cols: teamCols, caption: 'Team & goaltending summary' }),
-      sideRows.length ? table({ rows: sideRows, cols: skaterCols, sort: 'points', caption: 'Skaters', memory: boxSort }) : h('p', { class: 'soft' }, 'No skater events yet.')
+      sideRows.length ? table({ rows: sideRows, cols: skaterCols, sort: 'points', caption: 'Players', memory: boxSort }) : h('p', { class: 'soft' }, 'No player events yet.')
     );
     boxWrap.querySelectorAll('.scroll').forEach((x, i) => { x.scrollLeft = across[i] || 0; });
     if (focused) boxWrap.querySelector(`[data-k="${focused}"]`)?.focus({ preventScroll: true });
   };
 
-  let shownCount = -1;
+  let shownCount = -1, expired = 0;
+  const expiredCount = () => state.recent ? until(state.t - 300).length : 0;
+  const finalNote = 'Full-game totals from play-by-play events.' + (g.status === 'Final SO'
+    ? ' The final score includes one shootout goal for the winner. The box score excludes it.' : '');
   function seek(t) {
     state.t = Math.max(0, Math.min(end, t));
     slider.value = state.t;
@@ -311,10 +306,15 @@ export async function renderOne({ ids: [id] }) {
     const line = (side) => `${plural(total(list, side, 'shots'), 'shot')}, ${fmt.d1(xgSum(list, side))} xG`;
     leftNote.textContent = line(g.away); rightNote.textContent = line(g.home);
     moveLine();
-    // Redraw the rink only when something new happened, so playback stays smooth.
-    if (list.length !== shownCount || state.recent) { shownCount = list.length; drawRink(); drawFeed(); drawBox(); }
+    boxNote.textContent = over ? finalNote : `Totals through ${p} ${c}.`;
+    const changed = list.length !== shownCount;
+    const out = expiredCount();
+    if (changed || out !== expired) drawRink();
+    if (changed) { drawFeed(); drawBox(list); }
+    shownCount = list.length;
+    expired = out;
   }
-  const redraw = () => { shownCount = -1; seek(state.t); };
+  const redraw = () => { expired = expiredCount(); drawRink(); drawFeed(); };
 
   // Dynamic player filter (updates when Team filter changes)
   const playerSel = h('select', { onchange: (e) => { state.player = e.target.value; redraw(); } });
@@ -347,11 +347,11 @@ export async function renderOne({ ids: [id] }) {
         h('ul', { class: 'key' }, h('li', null, h('span', { class: 'dot', style: `background:${cAway}` }), `${away.city} shoots left`), h('li', null, h('span', { class: 'dot', style: `background:${cHome}` }), `${home.city} shoots right`), h('li', null, 'Ringed dots are goals. Bigger means a better chance.')),
         toggles,
         h('div', { class: 'controls' },
-          select('Team', [['', 'Both teams'], [g.away, away.name], [g.home, home.name]], '', (v) => { state.team = v; fillPlayers(); redraw(); }),
+          select('Event team (or player roster)', [['', 'Both teams'], [g.away, away.name], [g.home, home.name]], '', (v) => { state.team = v; fillPlayers(); redraw(); }),
           h('label', { class: 'field' }, 'Player', playerSel),
           select('Speed', [[30, 'Half a minute per second'], [60, 'One minute per second'], [180, 'Three minutes per second']], 60, (v) => { state.speed = +v; }),
           select('Keep on the rink', [['all', 'Everything so far'], ['recent', 'Last five minutes']], 'all', (v) => { state.recent = v === 'recent'; redraw(); })),
-        h('p', { class: 'soft small' }, 'Shortcuts: Space to play or pause, \u2190/\u2192 for goals, Shift+\u2190/\u2192 to scrub 1 minute.')),
+        h('p', { class: 'soft small' }, 'Team filters by the team credited with the event. Selecting a player shows every event involving her, on either side. Shortcuts: Space to play or pause, \u2190/\u2192 for goals, Shift+\u2190/\u2192 to scrub 1 minute.')),
       h('div', { class: 'grid two' }, card('Who had the better chances?', h('p', { class: 'soft' }, 'Expected goals add up as each team shoots. Dots are goals. Choose a spot to jump there.'), race, h('ul', { class: 'key' }, key(cAway, away.city, true), key(cHome, home.city))),
         card('What happened', feed)),
       card('Box score', boxNote, choices('Show team', [[g.away, away.city], [g.home, home.city], [0, 'Both']], g.away, (v) => { state.boxTeam = v; drawBox(); }), boxWrap),

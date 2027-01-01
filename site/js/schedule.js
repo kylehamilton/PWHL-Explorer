@@ -8,10 +8,10 @@ export function remainingSOS(teamsRows, games) {
     if (g.final || g.type !== 'regular') continue;
     for (const [id, oppId] of [[g.home, g.away], [g.away, g.home]]) {
       const entry = map.get(id), opp = byId.get(oppId);
-      if (!entry || !opp) continue;
+      if (!entry) continue;
       entry.left++;
-      if (opp.elo !== undefined && opp.elo !== null) entry.eloSum += opp.elo;
-      if (opp.strength?.net !== undefined) { entry.netSum += opp.strength.net; entry.netCount++; }
+      entry.eloSum += opp?.elo ?? 1500;
+      if (opp?.strength?.net != null) { entry.netSum += opp.strength.net; entry.netCount++; }
     }
   }
   const out = new Map();
@@ -28,7 +28,7 @@ export function remainingSOS(teamsRows, games) {
 // Clinch, elimination and playoff magic numbers, with 3 points for a win.
 // These are safe bounds. A tie on points does not count as clinched, and games
 // between rivals are not worked through, so a team can be in or out a little
-// before this says so. Once every game is played, the final rank decides.
+// before this says so. rank_teams skips head-to-head after all wins.
 export function playoffStatus(teamsRows, games, sosMap) {
   const sos = sosMap || remainingSOS(teamsRows, games);
   const out = new Map();
@@ -41,22 +41,25 @@ export function playoffStatus(teamsRows, games, sosMap) {
   for (const rows of groups.values()) {
     const enriched = rows.map((r) => {
       const left = sos.get(r.id)?.left ?? 0;
-      return { id: r.id, pts: r.points, left, max: r.points + 3 * left, rank: r.rank };
+      return { ...r, pts: r.points, left, max: r.points + 3 * left };
     });
     const over = enriched.every((x) => x.left === 0);
     for (const me of enriched) {
       const others = enriched.filter((x) => x.id !== me.id);
-      // In the first week only the teams that have played are listed.
       if (others.length < 4) continue;
-      if (over && me.rank <= 4) {
-        out.set(me.id, { state: 'clinched', label: 'Clinched', magic: 0, max: me.max });
+      if (over) {
+        const inside = me.rank <= 4;
+        const tied = others.some((r) => (r.rank <= 4) !== inside &&
+          ['points', 'gp', 'rw', 'otw', 'sow'].every((k) => me[k] === r[k]));
+        if (tied) out.set(me.id, { state: 'pending', label: 'Tiebreak pending' });
+        else out.set(me.id, inside
+          ? { state: 'clinched', label: 'Clinched', magic: 0, max: me.max }
+          : { state: 'eliminated', label: 'Eliminated', magic: null, max: me.max });
         continue;
       }
       const fourthOtherMax = [...others].sort((a, b) => b.max - a.max)[3].max;
       const fourthOtherPts = [...others].sort((a, b) => b.pts - a.pts)[3].pts;
-      if (over) {
-        out.set(me.id, { state: 'eliminated', label: 'Eliminated', magic: null, max: me.max });
-      } else if (me.pts > fourthOtherMax) {
+      if (me.pts > fourthOtherMax) {
         out.set(me.id, { state: 'clinched', label: 'Clinched', magic: 0, max: me.max });
       } else if (me.max < fourthOtherPts) {
         out.set(me.id, { state: 'eliminated', label: 'Eliminated', magic: null, max: me.max });

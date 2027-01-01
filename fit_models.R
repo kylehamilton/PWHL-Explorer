@@ -162,7 +162,7 @@ if (bayes_ready()) {
   held_games <- test_goal_odds(d, margins, rated_seasons[-1], test) |>
     rename(bayes = home_win) |>
     right_join(held_games, by = "game_id")
-  held_talent <- test_talent(d$shots, sort(unique(held_xg$ridge$season)), test)
+  held_talent <- test_talent(d$shots, held_xg$ridge, test)
 
   score_rows <- scoring_data(games, d$birth_dates)
   shot_rows <- talent_data(d$shots)
@@ -178,7 +178,7 @@ if (bayes_ready()) {
     report = list(
       sampler = sampler_report(fits), estimates = bayes_estimates(fits),
       goals_per_game = goals_per_game_check(fits$team_goals), talent = compare_talent(held_talent),
-      talent_seasons = sort(unique(held_talent$season)), talent_shots = nrow(held_talent),
+      talent_holdout = TRUE, talent_seasons = sort(unique(held_talent$season)), talent_shots = nrow(held_talent),
       draws = settings$bayes_draws
     )
   )

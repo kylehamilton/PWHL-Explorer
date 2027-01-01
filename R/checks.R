@@ -1,7 +1,62 @@
 # Step 3: stop the update if the data looks wrong, so a bad night
 # never replaces a good site.
 
+# Fingerprint normalized inputs, including corrections that leave game counts unchanged.
+# Row numbers are join keys assigned during import, not part of a season's data.
+source_fingerprints <- function(d, season) {
+  inputs <- map(d, \(x) select(x, -any_of("row")))
+  past <- map(inputs, \(x) if ("season" %in% names(x)) filter(x, season < .env$season))
+  list(all = digest::digest(inputs, algo = "sha256"), past = digest::digest(past, algo = "sha256"))
+}
+
+check_goalie_totals <- function(games, totals) {
+  bad <- games |>
+    summarise(log_total = sum(saved_above_xg), .by = player_id) |>
+    full_join(select(totals, player_id, goals_saved_above_xg), by = "player_id") |>
+    filter(!coalesce(near(log_total, goals_saved_above_xg), FALSE))
+  if (nrow(bad)) stop("Game GSAx differs from season totals for goalie IDs ", toString(bad$player_id))
+}
+
+check_penalties <- function(d) {
+  pens <- filter(d$events, event == "penalty")
+  if (anyNA(pens$penalty_minutes)) stop("Missing penalty minutes in the play-by-play.")
+  teams_box <- d$team_box |>
+    semi_join(d$events, by = "game_id") |>
+    select(game_id, team_id, box = penalty_minutes)
+  team_diff <- pens |>
+    summarise(pbp = sum(penalty_minutes), .by = c(game_id, team_id)) |>
+    full_join(teams_box, by = c("game_id", "team_id")) |>
+    filter(is.na(box) | coalesce(pbp, 0) != box)
+  if (nrow(team_diff)) stop("Team PIM differs from box score in games ", toString(unique(team_diff$game_id)))
+
+  # Bench penalties count only toward team totals. Include goalie penalties.
+  box <- bind_rows(d$skaters, d$goalies) |>
+    semi_join(d$events, by = "game_id") |>
+    select(game_id, player_id, box = penalty_minutes)
+  diff <- pens |>
+    filter(!is.na(penalized_id)) |>
+    summarise(pbp = sum(penalty_minutes), .by = c(game_id, penalized_id)) |>
+    rename(player_id = penalized_id) |>
+    full_join(box, by = c("game_id", "player_id")) |>
+    mutate(pbp = coalesce(pbp, 0)) |>
+    filter(is.na(box) | pbp != box)
+  # Published feed discrepancies. Accept only the exact totals, never a whole game.
+  known <- tribble(
+    ~game_id, ~player_id, ~pbp, ~box,
+    12, 38, 4, 2,   22, 60, 2, 0,
+    57, 74, 2, 0,   57, 67, 2, 0,   57, 110, 4, 0,
+    89, 7, 2, 0,    89, 30, 2, 0,   89, 10, 2, 0,   89, 99, 2, 0,   89, 15, 2, 0,
+    210, 63, 2, 0,  248, 44, 2, 0,  269, 52, 2, 0,  303, 62, 2, 0
+  )
+  unexpected <- anti_join(diff, known, by = names(known))
+  if (nrow(unexpected)) stop("Unexpected PIM differences (game/player): ",
+                             toString(paste(unexpected$game_id, unexpected$player_id, sep = "/")))
+  if (nrow(diff)) message("Known player PIM differences in games ", toString(unique(diff$game_id)))
+  diff
+}
+
 check_data <- function(d, season, data_dir) {
+  pim <- check_penalties(d)
   now <- map(d, \(x) if ("season" %in% names(x)) filter(x, season == .env$season) else x)
   finals <- filter(now$schedule, final)
   missing <- setdiff(finals$game_id, now$events$game_id)
@@ -30,6 +85,7 @@ check_data <- function(d, season, data_dir) {
   results <- tribble(
     ~check, ~ok, ~detail,
     "Season has games", n_games > 0, paste(n_games, "games loaded"),
+    "No unexpected penalty differences", TRUE, paste(nrow(pim), "known player-game differences across all seasons"),
     "Finished games are in the feed", length(missing) <= settings$max_missing_games,
       paste(length(missing), "finished games missing"),
     "Shots match the box score", shot_match >= 0.97,

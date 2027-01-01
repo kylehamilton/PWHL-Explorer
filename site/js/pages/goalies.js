@@ -45,9 +45,9 @@ function goalieTrend(games, name) {
   const roll = games.map((g, i) => {
     const w = games.slice(Math.max(0, i - 4), i + 1);
     const sv = w.reduce((a, b) => a + b.saves, 0), sa = w.reduce((a, b) => a + b.shots_against, 0);
-    const xga = w.reduce((a, b) => a + (b.xg_against ?? 0), 0), ga = w.reduce((a, b) => a + b.goals_against, 0);
-    cum += (g.xg_against ?? 0) - g.goals_against;
-    return { i: i + 1, g, sv_pct: sa > 0 ? sv / sa : 0, roll_gsax: (xga - ga) / w.length, cum_gsax: cum };
+    const saved = w.reduce((a, b) => a + b.saved_above_xg, 0);
+    cum += g.saved_above_xg;
+    return { i: i + 1, g, sv_pct: sa > 0 ? sv / sa : 0, roll_gsax: saved / w.length, cum_gsax: cum };
   });
   const box = h('div', { class: 'stack', style: 'gap:10px' });
   const draw = (k) => {
@@ -60,7 +60,7 @@ function goalieTrend(games, name) {
           tips: (i) => [`${day(roll[i].g.date)}, ${roll[i].g.home ? 'vs' : 'at'} ${team(roll[i].g.opponent).city}`,
             [`5-game SV%: ${fmt.sv(roll[i].sv_pct)}`, `Game: ${roll[i].g.saves}/${roll[i].g.shots_against} saves`]]
         }),
-        dataTable(null, [{ key: 'i', label: 'Start', name: true }, { key: 'sv_pct', label: '5-game SV%', fmt: fmt.sv }, { key: 'cum_gsax', label: 'Cumulative GSAx', fmt: fmt.sign }], roll)
+        dataTable(null, [{ key: 'i', label: 'Appearance', name: true }, { key: 'sv_pct', label: '5-game SV%', fmt: fmt.sv }, { key: 'cum_gsax', label: 'Cumulative GSAx', fmt: fmt.sign }], roll)
       );
     } else {
       box.replaceChildren(
@@ -74,7 +74,7 @@ function goalieTrend(games, name) {
           tips: (i) => [`${day(roll[i].g.date)}, ${roll[i].g.home ? 'vs' : 'at'} ${team(roll[i].g.opponent).city}`,
             [`Total GSAx: ${fmt.sign(roll[i].cum_gsax)}`, `5-game average: ${fmt.sign(roll[i].roll_gsax)}/game`]]
         }),
-        dataTable(null, [{ key: 'i', label: 'Start', name: true }, { key: 'cum_gsax', label: 'Total GSAx', fmt: fmt.sign }, { key: 'roll_gsax', label: '5-game/GP', fmt: fmt.sign }], roll)
+        dataTable(null, [{ key: 'i', label: 'Appearance', name: true }, { key: 'cum_gsax', label: 'Total GSAx', fmt: fmt.sign }, { key: 'roll_gsax', label: '5-game/GP', fmt: fmt.sign }], roll)
       );
     }
   };

@@ -23,15 +23,13 @@ if (!any(d$events$season == season)) {
   quit(save = "no", status = 0)
 }
 
-# Skip the work if no games were added. Set FORCE=true to rebuild anyway.
+# Set FORCE=true after a refit or a change to the export format.
 meta_file <- file.path(live, "meta.json")
-if (file.exists(meta_file) && !force) {
-  old <- jsonlite::read_json(meta_file)
-  n_now <- n_distinct(d$events$game_id[d$events$season == season])
-  if (old$season == season && old$games_included == n_now) {
-    message("No new games since the last update. Nothing to do.")
-    quit(save = "no", status = 0)
-  }
+fingerprints <- source_fingerprints(d, season)
+old <- if (file.exists(meta_file)) jsonlite::read_json(meta_file)
+if (!force && identical(old$source$all, fingerprints$all) && old$season == season) {
+  message("No source changes since the last update. Nothing to do.")
+  quit(save = "no", status = 0)
 }
 
 message("Checking the data")
@@ -67,7 +65,7 @@ snapshot <- games |>
 message("Simulating the rest of the season")
 elo <- run_elo(margins, models$game$elo$K, models$game$elo$carry, until = season)
 ratings <- current_ratings(margins, season, models$game$ratings)
-table_now <- standings(results) |> filter(season == .env$season)
+table_now <- standings(results, filter(d$schedule, season == .env$season))
 rated_seasons <- sort(setdiff(union(unique(margins$season), season), first_season))
 inputs <- game_table(results, games, d$schedule, models$projection$priors,
                      rating_gaps(margins, d$schedule, rated_seasons, models$game$ratings))
@@ -96,17 +94,19 @@ unlink(staging, recursive = TRUE)
 dir.create(staging, recursive = TRUE)
 export_season(d, others, season, staging, extras, elo_season_history(elo, season))
 
-# Past seasons do not change, so reuse them unless this is a full rebuild.
+# Rebuild history on corrections, season rollover or a full rebuild.
 for (s in setdiff(unique(d$events$season), season)) {
   done <- file.path(live, s)
-  if (dir.exists(done) && !force) {
-    file.copy(done, staging, recursive = TRUE)
+  if (dir.exists(done) && !force && identical(old$source$past, fingerprints$past)) {
+    if (!isTRUE(file.copy(done, staging, recursive = TRUE))) {
+      stop("Could not stage ", season_label(s), ". Published data unchanged.", call. = FALSE)
+    }
   } else {
     message("  rebuilding ", season_label(s))
     export_season(d, others, s, staging, elo_history = elo_season_history(elo, s))
   }
 }
-export_meta(d, season, models, checks, staging)
+export_meta(d, season, models, checks, staging, fingerprints)
 publish(staging, live)
 
 message("Done in ", round(as.numeric(difftime(Sys.time(), started, units = "secs"))), " seconds")

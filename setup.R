@@ -1,5 +1,5 @@
 # Run once on a new computer: Rscript setup.R
-install.packages(c("brms", "dplyr", "fastRhockey", "glmnet", "jsonlite", "mgcv", "pkgbuild", "posterior",
+install.packages(c("brms", "digest", "dplyr", "fastRhockey", "glmnet", "jsonlite", "mgcv", "pkgbuild", "posterior",
                    "purrr", "rstan", "servr", "stringr", "tibble", "tidyr", "xgboost"),
                  repos = "https://cloud.r-project.org")
 

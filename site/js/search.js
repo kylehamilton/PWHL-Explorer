@@ -16,6 +16,7 @@ export function startSearch() {
   if (hint) hint.textContent = isMac ? '\u2318K' : 'Ctrl K';
 
   let indexSeason = null;
+  let request = 0;
   let items = [];
   let matches = [];
   let active = 0;
@@ -35,11 +36,9 @@ export function startSearch() {
     meta
   );
 
-  async function ensureIndex() {
-    if (indexSeason === app.season && items.length) return;
-    meta.textContent = `Loading ${seasonLabel(app.season)} directory\u2026`;
+  async function loadDirectory(season, mine) {
     const [skaters, goalies, teamsTbl] = await Promise.all([players(), inSeason('goalies.json'), inSeason('teams.json')]);
-    indexSeason = app.season;
+    if (mine !== request || season !== app.season || !dialog.open) return;
     items = [
       ...teamsTbl.map((r) => {
         const t = team(r.id);
@@ -69,9 +68,12 @@ export function startSearch() {
         };
       })
     ];
+    indexSeason = season;
+    renderResults();
   }
 
   function renderResults() {
+    if (indexSeason !== app.season) return;
     const q = plain(input.value.trim());
     if (!q) {
       const topTeams = items.filter((x) => x.kind === 'team').sort((a, b) => b.rank - a.rank).slice(0, 4);
@@ -127,23 +129,34 @@ export function startSearch() {
   }
 
   function go(item) {
-    if (!item) return;
+    if (!item || indexSeason !== app.season) return;
     dialog.close();
     location.hash = item.href();
   }
 
-  async function open() {
+  function open() {
     if (dialog.open) return;
     input.value = '';
     active = 0;
     dialog.showModal();
+    refresh();
+  }
+
+  function refresh() {
+    const season = app.season, mine = ++request;
     input.focus();
-    try {
-      await ensureIndex();
-      renderResults();
-    } catch {
-      list.replaceChildren(h('li', { class: 'soft search-empty' }, 'Could not load the directory.'));
-    }
+    if (indexSeason === season) { renderResults(); return; }
+    matches = [];
+    items = [];
+    indexSeason = null;
+    input.removeAttribute('aria-activedescendant');
+    list.replaceChildren();
+    meta.textContent = `Loading ${seasonLabel(season)} directory\u2026`;
+    loadDirectory(season, mine).catch(() => {
+      if (mine !== request || season !== app.season || !dialog.open) return;
+      meta.replaceChildren(`Could not load the ${seasonLabel(season)} directory. `,
+        h('button', { type: 'button', class: 'btn', onclick: refresh }, 'Retry'));
+    });
   }
 
   button.addEventListener('click', open);
@@ -165,5 +178,5 @@ export function startSearch() {
       }
     }
   });
-  addEventListener('hashchange', () => { if (dialog.open) dialog.close(); });
+  addEventListener('hashchange', () => { request++; if (dialog.open) dialog.close(); });
 }

@@ -56,8 +56,8 @@ rank_teams <- function(tbl) {
           desc(gf - ga), desc(gf))
 }
 
-standings <- function(results) {
-  results |>
+standings <- function(results, schedule = NULL) {
+  records <- results |>
     filter(game_type == "regular") |>
     summarise(
       gp = n(),
@@ -71,7 +71,17 @@ standings <- function(results) {
                faceoff_wins, faceoff_attempts, minutes), \(v) sum(v, na.rm = TRUE)),
       last_five = str_c(if_else(tail(won, 5), "W", if_else(tail(decided, 5) == "regulation", "L", "O")), collapse = ""),
       .by = c(season, team_id)
-    ) |>
+    )
+  if (!is.null(schedule)) {
+    # Opening week: build one set of rows for both the site and simulations.
+    active <- schedule |>
+      filter(game_type == "regular") |>
+      reframe(team_id = union(home_id, away_id), .by = season)
+    records <- active |>
+      left_join(records, by = c("season", "team_id")) |>
+      mutate(across(where(is.numeric), \(v) coalesce(v, 0L)), last_five = coalesce(last_five, ""))
+  }
+  records |>
     mutate(
       xg_share = xg / (xg + xga),
       pp_pct = pp_goals / pp_chances,

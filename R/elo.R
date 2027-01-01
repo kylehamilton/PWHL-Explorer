@@ -87,7 +87,7 @@ elo_season_history <- function(elo, season) {
     transmute(g, team_id = away_id, date, game_id, elo = round(away_elo, 1))
   ) |>
     arrange(date, game_id)
-  ids <- unique(sides$team_id)
+  ids <- as.integer(names(start))
   set_names(map(ids, \(id) {
     mine <- filter(sides, team_id == id)
     bind_rows(

@@ -4,7 +4,7 @@ import { app, inSeason, players, team, to, isCurrent, seasonLabel } from '../dat
 import { teamList, badge, distinctColors } from '../theme.js';
 import { COLS } from '../metrics.js';
 import { heatMap, heatKey, teamShotMap, shotKey, trend, intervals } from '../charts.js';
-import { remainingSOS } from '../schedule.js';
+import { remainingSOS, playoffStatus } from '../schedule.js';
 
 const record = (t) => `${t.rw}-${t.otw + t.sow}-${t.otl}-${t.rl}`;
 const place = (t) => (t.conference === 'League' ? `${ordinal(t.rank)} place` : `${ordinal(t.rank)} in the ${t.conference}`);
@@ -17,14 +17,14 @@ function eloSeasonCard(rows) {
   if (![...hist.values()].some((pts) => pts.length >= 2)) return null;
   const box = h('div', { class: 'stack', style: 'gap:10px' });
   const draw = (conf) => {
-    const members = rows.filter((r) => r.conference === conf).sort((a, b) => (b.elo ?? 1500) - (a.elo ?? 1500));
+    const members = rows.filter((r) => r.conference === conf && hist.get(r.id).length).sort((a, b) => (b.elo ?? 1500) - (a.elo ?? 1500));
     const maxLen = Math.max(...members.map((r) => (hist.get(r.id) || []).length));
     if (maxLen < 2) { box.replaceChildren(h('p', { class: 'soft' }, 'Not enough games yet.')); return; }
     const colors = distinctColors(members.map((r) => team(r.id)));
     const dashes = [null, '7 3', '3 3', null, '7 3', '3 3', null, '7 3'];
     const series = members.map((r, i) => {
       const pts = hist.get(r.id) || [];
-      const vals = Array.from({ length: maxLen }, (_, idx) => (pts[idx] ?? pts[pts.length - 1]).elo);
+      const vals = pts.map((p) => p.elo);
       return { name: team(r.id).abbr, full: team(r.id).city, color: colors[i], dash: dashes[i % dashes.length], v: vals };
     });
     box.replaceChildren(
@@ -32,7 +32,7 @@ function eloSeasonCard(rows) {
         series, tight: true, refLine: 1500, refLabel: '1500 avg', formatTick: fmt.n,
         xLabels: Array.from({ length: maxLen }, (_, i) => (i === 0 ? 'Start' : i === maxLen - 1 ? `Game ${i}` : '')),
         label: `Elo rating history across the season for ${conf === 'League' ? 'all teams' : conf + 'ern Conference'}.`,
-        tips: (i) => [i === 0 ? 'Season start' : `After game ${i}`, series.map((s_) => `${s_.full}: ${fmt.n(s_.v[i])}`)]
+        tips: (i) => [i === 0 ? 'Season start' : `After game ${i}`, series.filter((s_) => i < s_.v.length).map((s_) => `${s_.full}: ${fmt.n(s_.v[i])}`)]
       }),
       h('ul', { class: 'key' }, series.map((s_) => h('li', null, h('span', { class: s_.dash ? 'dash' : 'solid-line', style: `border-color:${s_.color}` }), s_.full)))
     );
@@ -51,7 +51,7 @@ export async function render() {
   const strengthPick = () => {
     const box = h('div');
     const draw = (k) => {
-      const list = rows.map((r) => ({ name: team(r.id).name, cell: h('a', { class: 'who', href: to('team', r.id) }, badge(team(r.id)), team(r.id).city), mid: r.strength[k], low: r.strength[k + '_low'], high: r.strength[k + '_high'], note: `${Math.round(r.strength.above_average * 100)}% chance of being above average overall` }));
+      const list = rows.filter((r) => r.strength).map((r) => ({ name: team(r.id).name, cell: h('a', { class: 'who', href: to('team', r.id) }, badge(team(r.id)), team(r.id).city), mid: r.strength[k], low: r.strength[k + '_low'], high: r.strength[k + '_high'], note: `${Math.round(r.strength.above_average * 100)}% chance of being above average overall` }));
       list.sort((a, b) => (k === 'against' ? a.mid - b.mid : b.mid - a.mid));
       const ref = k === 'net' ? 0 : list.reduce((a, b) => a + b.mid, 0) / list.length;
       box.replaceChildren(intervals(list, { format: k === 'net' ? (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v) : fmt.d2, ref, refLabel: 'an average team', label: 'Estimated team strength' }));
@@ -88,8 +88,9 @@ export async function renderOne({ ids: [id] }) {
   const goalies = (await inSeason('goalies.json')).filter((g) => g.team === id);
   const [creates, allows, is] = isCurrent() ? ['creates', 'allows', 'is'] : ['created', 'allowed', 'was'];
   const side = r.xg_share >= 0.52 ? `${creates} better chances than it ${allows}` : r.xg_share <= 0.48 ? `${allows} better chances than it ${creates}` : `${is} close to even on chances`;
-  const odds = fmt.odds(r.playoff_odds ?? 0).toLowerCase();
-  const words = `${t.city} ${side}, with ${fmt.pct(r.xg_share)} of the expected goals in its games.${isCurrent() && r.playoff_odds !== undefined ? ` It makes the playoffs in ${odds} of simulated seasons.` : ''}`;
+  const pending = isCurrent() && playoffStatus(rows, allGames).get(id)?.state === 'pending';
+  const odds = fmt.odds(r.playoff_odds).toLowerCase();
+  const words = !r.gp ? 'No regular-season games played yet.' : `${t.city} ${side}, with ${fmt.pct(r.xg_share)} of the expected goals in its games.${pending ? ' Qualification depends on a head-to-head tiebreak.' : isCurrent() && r.playoff_odds != null ? ` It makes the playoffs in ${odds} of simulated seasons.` : ''}`;
   // Five-game average of expected goals for and against.
   const roll = reg.map((g, i) => { const w = reg.slice(Math.max(0, i - 4), i + 1); return { i: i + 1, f: w.reduce((a, b) => a + b.xg, 0) / w.length, a: w.reduce((x, b) => x + b.xga, 0) / w.length, g }; });
 
@@ -106,7 +107,7 @@ export async function renderOne({ ids: [id] }) {
       heatLegend.replaceChildren(shotKey());
     }
   };
-  drawMap();
+  if (reg.length) drawMap();
 
   // Weighted true league averages for PP%, PK% and FO%.
   const sum = (k) => rows.reduce((a, b) => a + (b[k] || 0), 0);
@@ -134,9 +135,9 @@ export async function renderOne({ ids: [id] }) {
     title: t.name, team: t, view: [
       h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'titles', style: 'flex:1 1 320px' }, h('p', { class: 'soft' }, place(r)), h('h1', null, t.name), h('p', { class: 'lead' }, words)),
         stats([['Points', r.points], ['Record', record(r)], ['Goals', `${r.gf}–${r.ga}`],
-          ...(isCurrent() && r.playoff_odds !== undefined ? [['Playoff odds', fmt.odds(r.playoff_odds)]] : []),
+          ...(isCurrent() && !pending && r.playoff_odds != null ? [['Playoff odds', fmt.odds(r.playoff_odds)]] : []),
           ...(sos?.elo ? [['Remaining SOS', fmt.n(sos.elo)]] : [])])),
-      h('div', { class: 'grid wide-narrow' },
+      reg.length ? h('div', { class: 'grid wide-narrow' },
         card('Shots compared with average',
           h('div', { class: 'controls' },
             choices('Shots', [['for', 'Shots taken'], ['against', 'Shots allowed']], 'for', (v) => { shotSide = v; drawMap(); }),
@@ -149,7 +150,7 @@ export async function renderOne({ ids: [id] }) {
             trend({ series: [{ name: 'Created', color: 'var(--bar)', v: roll.map((d) => d.f) }, { name: 'Allowed', color: 'var(--soft)', dash: '7 4', v: roll.map((d) => d.a) }],
               label: `${t.city}'s expected goals created and allowed, as a five-game average.`, tips: (i) => [`${day(roll[i].g.date)}, ${roll[i].g.home ? 'vs' : 'at'} ${team(roll[i].g.opponent).city}`, [`${fmt.d1(roll[i].f)} created`, `${fmt.d1(roll[i].a)} allowed`]] }),
             dataTable(null, [{ key: 'i', label: 'Game', name: true }, { key: 'f', label: 'Created', fmt: fmt.d2 }, { key: 'a', label: 'Allowed', fmt: fmt.d2 }], roll)),
-          eloCard)),
+          eloCard)) : null,
       card('Skaters', table({ cols: [COLS.name, COLS.pos, COLS.gp, COLS.goals, COLS.assists, COLS.points, COLS.shots, ...(app.analyst ? [COLS.toi, COLS.xg, COLS.gax, COLS.xg60] : [])].map((c) => (c.key === 'name' ? { ...c, cell: (p) => h('a', { href: to('player', p.id) }, p.name) } : c)), rows: mates, sort: 'points' })),
       card('Goalies', table({ cols: [{ key: 'name', label: 'Goalie', name: true, cell: (g) => h('a', { href: to('goalie', g.id) }, g.name) }, { key: 'gp', label: 'GP', long: 'Games played' }, { key: 'save_pct', label: 'SV%', long: 'Save percentage', fmt: fmt.sv }, { key: 'saved_above_xg', label: 'GSAx', long: 'Goals saved above expected', fmt: fmt.sign }], rows: goalies, sort: 'gp' })),
       card('Results', table({ rows: more.games, sort: 'date', limit: 10, cols: [

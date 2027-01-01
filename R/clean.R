@@ -39,6 +39,12 @@ clean_events <- function(raw, schedule) {
       player = str_squish(paste(coalesce(player_name_first, ""), coalesce(player_name_last, ""))),
       player_two_id = as.integer(player_two_id),
       player_two = str_squish(paste(coalesce(player_two_name_first, ""), coalesce(player_two_name_last, ""))),
+      # Penalties list the server first. A missing offender is a team penalty.
+      penalized_id = if_else(event == "penalty", player_two_id, NA),
+      penalized = if_else(event == "penalty", na_if(player_two, ""), NA),
+      penalty_goalie = event == "penalty" & player_two_position %in% "G",
+      served_by_id = if_else(event == "penalty", player_id, NA),
+      served_by = if_else(event == "penalty", na_if(player, ""), NA),
       player_three = str_squish(paste(coalesce(player_three_name_first, ""), coalesce(player_three_name_last, ""))),
       penalty = if_else(event == "penalty", event_type, NA),
       penalty_minutes = suppressWarnings(as.numeric(penalty_length)),
@@ -171,7 +177,7 @@ clean_goalies <- function(raw, schedule) {
       player = str_squish(paste(first_name, last_name)),
       team_id = as.integer(team_id),
       minutes = coalesce(as.numeric(time_on_ice), 0),
-      across(c(saves, goals_against, shots_against), as.integer)
+      across(c(saves, goals_against, shots_against, penalty_minutes), as.integer)
     ) |>
     distinct(game_id, player_id, .keep_all = TRUE) |>
     filter(minutes > 0) |>
@@ -186,6 +192,7 @@ clean_team_box <- function(raw) {
       team_id = as.integer(team_id),
       pp_goals = as.integer(pp_goals),
       pp_chances = as.integer(pp_opportunities),
+      penalty_minutes = as.integer(penalty_minutes),
       faceoff_wins = as.integer(faceoff_wins),
       faceoff_attempts = as.integer(faceoff_attempts)
     ) |>

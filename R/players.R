@@ -66,6 +66,18 @@ similar_players <- function(seasons_tbl, n = 3) {
     list_rbind(ptype = tibble(player_id = integer(), similar_id = integer(), match = numeric()))
 }
 
+# Keep the same set of modeled shots in the game log and season totals.
+goalie_games <- function(d) {
+  faced <- d$shots |>
+    filter(game_type == "regular", !empty_net) |>
+    summarise(xg_against = sum(xg), goals_on_xg = sum(is_goal), .by = c(game_id, goalie_id))
+  d$goalies |>
+    filter(game_type == "regular") |>
+    left_join(faced, by = c("game_id", "player_id" = "goalie_id")) |>
+    mutate(across(c(xg_against, goals_on_xg), \(v) coalesce(v, 0)),
+           saved_above_xg = xg_against - goals_on_xg)
+}
+
 goalie_seasons <- function(d) {
   faced <- d$shots |>
     filter(game_type == "regular", !empty_net) |>
@@ -77,6 +89,7 @@ goalie_seasons <- function(d) {
               across(c(minutes, saves, goals_against, shots_against), sum),
               .by = c(season, player_id)) |>
     left_join(faced, by = c("season", "player_id" = "goalie_id")) |>
-    mutate(save_pct = saves / shots_against, gaa = 60 * goals_against / minutes,
+    mutate(across(c(xg_against, goals_on_xg), \(v) coalesce(v, 0)),
+           save_pct = saves / shots_against, gaa = 60 * goals_against / minutes,
            goals_saved_above_xg = xg_against - goals_on_xg)
 }

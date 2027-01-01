@@ -46,10 +46,13 @@ jobs:
             echo "force=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Update data
+      - name: Check source fingerprints and update changed data
         run: Rscript update.R
         env:
           FORCE: ${{ steps.refit.outputs.force }}
+
+      - name: Check data pipeline
+        run: Rscript tests/regression.R
 
       - name: Save changes
         run: |
@@ -75,6 +78,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.ref_name }}   # includes the data saved a moment ago
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check site and exported statistics
+        run: node --test tests/site.test.mjs
       - name: List player photos
         run: |
           { ls site/photos | grep -iE '^[0-9]+\.(jpg|jpeg|png|webp)$' || true; } | jq -R . | jq -s . > site/photos/list.json

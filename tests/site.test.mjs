@@ -1,0 +1,229 @@
+// Offline Node tests. Exercise the same handlers as the site without a browser dependency.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setImmediate as flush } from 'node:timers/promises';
+import { app, forget, players } from '../site/js/data.js';
+import { gameClock } from '../site/js/ui.js';
+import { playoffStatus, remainingSOS } from '../site/js/schedule.js';
+import { MODELS } from '../site/js/models.js';
+
+const read = (path) => JSON.parse(readFileSync('site/data/' + path + '.json', 'utf8'));
+app.meta = read('meta');
+app.teams = new Map(read('teams').map((t) => [t.id, t]));
+const games = read('2027/games');
+
+// Minimal DOM for the table, directory and rating controls.
+class Element extends EventTarget {
+  children = [];
+  attrs = {};
+  append(child) { this.children.push(child); }
+  replaceChildren(...kids) { this.children = kids; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  set textContent(t) { this.replaceChildren(t); }
+  get textContent() { return this.children.map((c) => c.textContent ?? c).join(''); }
+  find(k, v) { return this.attrs[k] === v ? this : this.children.map((c) => c.find?.(k, v)).find(Boolean); }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  contains() { return false; }
+  focus() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  click() { this.dispatchEvent(new Event('click')); }
+}
+const button = new Element(), dialog = new Element();
+globalThis.Node = Element;
+globalThis.window = globalThis;
+globalThis.document = {
+  documentElement: { dataset: {} }, createElementNS: () => new Element(),
+  createElement: () => new Element(), createTextNode: String,
+  getElementById: (id) => id === 'search-button' ? button : dialog
+};
+globalThis.matchMedia = () => ({ matches: false });
+globalThis.addEventListener = () => {};
+globalThis.cancelAnimationFrame = () => {};
+globalThis.ResizeObserver = class { observe() {} };
+globalThis.location = { hash: '' };
+const { buildBox, tell, matchesFilter, renderOne } = await import('../site/js/pages/games.js');
+const { standingsTable } = await import('../site/js/pages/league.js');
+const { ratingHash, render } = await import('../site/js/pages/players.js');
+const { startSearch } = await import('../site/js/search.js');
+
+test('380: charge the offender and identify the server', () => {
+  const events = read('2027/games/380'), game = games.find((g) => g.id === 380);
+  const major = events.find((e) => e.penalty === 'Major-Kneeing');
+  assert.deepEqual([major.player_id, major.served_by_id], [345, 100]);
+  assert.match(tell(major, game), /Jamie Nelson.*served by Natalie Spooner/);
+  const { skaters } = buildBox(events, game);
+  assert.equal(skaters.find((p) => p.id === 345).pim, 15);
+  assert.equal(skaters.find((p) => p.id === 100)?.pim ?? 0, 0);
+});
+
+test('158: two goalie penalties served by different skaters count for the goalie', () => {
+  const events = read('2025/games/158').filter((e) => e.penalty_goalie);
+  const game = read('2025/games').find((g) => g.id === 158);
+  const { skaters } = buildBox(events, game);
+  assert.deepEqual(skaters.map((s) => [s.id, s.goalie, s.pim]), [[28, true, 4]]);
+});
+
+test('401: regular OT uses five minutes, including at the boundary', () => {
+  const ot = read('2027/games/401').filter((e) => e.period === 4);
+  assert.deepEqual(ot.slice(0, 2).map((e) => gameClock(e.t, e.period)), [['OT', '5:00'], ['OT', '4:29']]);
+  assert.deepEqual(gameClock(3600, 3), ['3rd', '0:00']);
+  assert.deepEqual(gameClock(3900, 4), ['OT', '0:00']);
+});
+
+test('401: replay clock advances without rebuilding tables or rink between events', async () => {
+  app.season = 2027;
+  globalThis.fetch = async (url) => ({ ok: true, json: () => read(url.slice(5, -5)) });
+  const { view } = await renderOne({ ids: [401] });
+  const [, board, controls, , box] = view;
+  assert.match(box.textContent, /final score includes one shootout goal/);
+  const slider = controls.find('aria-label', 'Game time');
+  const seek = (t) => { slider.value = t; slider.dispatchEvent(new Event('input')); };
+  seek(3600);
+  assert.match(board.textContent, /OT 5:00/);
+  const table = () => box.find('aria-label', 'Team & goaltending summary');
+  const rink = () => controls.find('class', 'rink');
+  const lastTable = table(), lastRink = rink();
+  assert.ok(lastTable && lastRink);
+  seek(3601);
+  assert.match(board.textContent, /OT 4:59/);
+  assert.equal(table(), lastTable);
+  assert.equal(rink(), lastRink);
+  seek(3631);
+  assert.notEqual(table(), lastTable);
+  assert.notEqual(rink(), lastRink);
+  forget();
+});
+
+test('199: playoff overtime periods each last 20 minutes', () => {
+  const ot = read('2025/games/199').find((e) => e.period === 7);
+  assert.deepEqual(gameClock(7200, null, 'playoffs'), ['OT4', '20:00']);
+  assert.deepEqual(gameClock(ot.t, ot.period, 'playoffs'), gameClock(ot.t, null, 'playoffs'));
+});
+
+test('401: player filter includes blocks against the other team', () => {
+  const block = read('2027/games/401').find((e) => e.player_two === 'Loren Gabel');
+  assert.equal(matchesFilter(block, { team: '1' }), false);
+  assert.equal(matchesFilter(block, { team: '1', player: 'Loren Gabel' }), true);
+});
+
+test('goalie 222 and every exported goalie reconcile under all three xG models', () => {
+  for (const { id } of app.meta.seasons) {
+    for (const goalie of read(id + '/goalies')) {
+      const log = read(id + '/goalies/' + goalie.id).games;
+      for (const { ending } of MODELS.xg.options) {
+        const saved = (r) => r['saved_above_xg' + ending] ?? r.saved_above_xg;
+        const total = log.reduce((n, g) => n + saved(g), 0);
+        assert.ok(Math.abs(total - saved(goalie)) < 1e-6, [id, goalie.id, ending, total].join(' '));
+        if (id === 2026 && goalie.id === 222 && !ending) {
+          assert.equal(goalie.goals_against, 58);
+          assert.ok(Math.abs(total - (goalie.xg_against - 57)) < 1e-6);
+        }
+      }
+    }
+  }
+});
+
+test('Methods withholds legacy scores until earlier-season validation is available', async () => {
+  forget();
+  const { render } = await import('../site/js/pages/methods.js');
+  globalThis.fetch = async (url) => ({ ok: true, json: () => {
+    const data = read(url.slice(5, -5));
+    if (data.bayes) {
+      delete data.bayes.talent_holdout;
+      delete data.bayes.talent;
+    }
+    return data;
+  } });
+  const { view } = await render();
+  assert.ok(view.some((e) => e.textContent.includes('pending the next model refit')));
+  forget();
+});
+
+test('shared rating pins the season and model without changing the saved model or cached list', async () => {
+  app.season = 2027;
+  app.analyst = true;
+  app.picks.xg = '__xg2';
+  // Fixed percentiles so daily scoring updates don't change the expected rating.
+  globalThis.fetch = async () => ({ ok: true, json: () => [{
+    id: 301, name: 'Katie Chan', team: 9, pos: 'F', minutes: 75,
+    pct: { xg_60: 45, xg_60__xg2: 47, xg_60__xg3: 28 }
+  }] });
+  const url = ratingHash(2027, { xg_60: 5, goals_60: 0, shots_60: 0, xg_per_shot: 0,
+    assists_60: 0, blocked_shots_60: 0, penalty_minutes_60: 0 }, MODELS.xg.options.find((m) => m.id === 'boosted'));
+  assert.equal(url, '#players-s2027?w=0,5,0,0,0,0,0&xg=boosted');
+  assert.equal((await players())[0].pct.xg_60, 47);
+  const { view } = await render({ season: 2027, params: new URLSearchParams(url.split('?')[1]) });
+  assert.match(view[1].textContent, /Shared rating.*Boosted trees/);
+  assert.match(view.at(-1).textContent, /Katie Chan28/);
+  assert.equal(app.picks.xg, '__xg2');
+  assert.equal((await players())[0].pct.xg_60, 47);
+  view[1].find('class', 'linkish').click();
+  assert.equal(location.hash, app.meta.season === 2027 ? '#players' : '#players-s2027');
+  assert.equal(app.picks.xg, '__xg2');
+  app.analyst = false;
+  forget();
+  const fan = await render({ season: 2027, params: new URLSearchParams(url.split('?')[1]) });
+  assert.match(fan.view.at(-1).textContent, /Katie Chan28/);
+  assert.equal((await players())[0].pct.xg_60, 45);
+  const legacy = await render({ season: 2027, params: new URLSearchParams('w=0,0,0,0,0,0,0') });
+  assert.match(legacy.view[1].textContent, /current model/);
+  assert.match(legacy.view.at(-1).textContent, /at least one skill above zero/);
+  forget();
+});
+
+test('standings divider appears only in ascending rank order', () => {
+  const table = standingsTable(read('2027/teams').filter((r) => r.conference === 'East'), 'East');
+  assert.ok(table.find('class', 'cut'));
+  table.find('data-k', 'rank').click();
+  assert.ok(!table.find('class', 'cut'));
+  table.find('data-k', 'rank').click();
+  assert.ok(table.find('class', 'cut'));
+  table.find('data-k', 'points').click();
+  assert.ok(!table.find('class', 'cut'));
+});
+
+test('unresolved qualification and a missing opponent rating', () => {
+  const rows = [1, 2, 3, 4, 5].map((id) => ({ id, rank: id, points: Math.max(1, 5 - id) }));
+  const status = playoffStatus(rows, []);
+  assert.equal(status.get(4).state, 'pending');
+  assert.equal(status.get(5).state, 'pending');
+  const sos = remainingSOS(rows, [{ type: 'regular', home: 1, away: 6 }]);
+  assert.deepEqual(sos.get(1), { left: 1, elo: 1500, net: null });
+});
+
+test('search rejects stale responses, clears old results and retries a failed season', async () => {
+  forget();
+  const slow = Promise.withResolvers();
+  let fail = true;
+  globalThis.fetch = async (url) => {
+    const year = url.split('/')[1];
+    if (year === '2026') await slow.promise;
+    if (year === '2025' && fail) throw new Error('offline');
+    return { ok: true, json: () => url.endsWith('/players.json') ?
+      [{ id: 301, name: 'Skater ' + year, team: 9, points: 1, goals: 1 }] : [] };
+  };
+  startSearch();
+  const open = (s) => { dialog.close(); app.season = s; button.click(); };
+  open(2026);
+  open(2027);
+  await flush();
+  const list = dialog.find('id', 'search-results');
+  assert.match(list.textContent, /Skater 2027/);
+  slow.resolve();
+  await flush();
+  assert.match(list.textContent, /Skater 2027/);
+  open(2025);
+  assert.equal(list.textContent, '');
+  dialog.find('id', 'search-input').dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  assert.equal(dialog.open, true);
+  await flush();
+  assert.match(dialog.textContent, /Retry/);
+  fail = false;
+  dialog.children.at(-1).children.at(-1).click();
+  await flush();
+  assert.match(list.textContent, /Skater 2025/);
+});

@@ -375,16 +375,21 @@ test_scoring <- function(d, games, season, shares, priors, decay, ice_sd, test) 
 }
 
 # Does talent measured in earlier seasons help predict the next one's shots?
-test_talent <- function(shots, seasons, test) {
-  data <- talent_data(shots)
-  map(seasons, \(s) {
-    effects <- test(paste("talent", s), \() {
-      fit <- fit_talent(filter(data, season < s), iter = 1000)
+test_talent <- function(shots, held_xg, test) {
+  # Refit the training offsets inside each fold too. The site's descriptive
+  # xG includes later shots and a season outcome adjustment.
+  map(sort(unique(held_xg$season)), \(s) {
+    past <- filter(shots, season < s)
+    key <- digest::digest(select(past, -any_of("xg")))
+    effects <- test(paste("talent-holdout", s, key), \() {
+      train <- add_xg(past, fit_xg(past)) |> talent_data()
+      fit <- fit_talent(train, iter = 1000)
       list(shooter = colMeans(talent_draws(fit, "shooter")), goalie = colMeans(talent_draws(fit, "goalie")))
     })
     look <- \(who, from) coalesce(unname(from[as.character(who)]), 0)
-    data |>
+    held_xg |>
       filter(season == s) |>
+      talent_data() |>
       mutate(shooter_effect = look(shooter, effects$shooter), goalie_effect = look(goalie, effects$goalie))
   }) |>
     list_rbind()

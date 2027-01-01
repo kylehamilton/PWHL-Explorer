@@ -1,9 +1,9 @@
 # Write the files the website reads. See README.md for what each one holds.
 
-write_json <- function(x, ...) {
+write_json <- function(x, ..., digits = 4) {
   path <- file.path(...)
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  jsonlite::write_json(x, path, auto_unbox = TRUE, digits = 4, na = "null", null = "null")
+  jsonlite::write_json(x, path, auto_unbox = TRUE, digits = digits, na = "null", null = "null")
 }
 
 # Shots grouped by how dangerous they are, for goalie pages.
@@ -62,7 +62,7 @@ export_season <- function(d, others, season, out, extras = NULL, elo_history = N
     other <- season_files(others[[ending]], season, extras, elo_history)
     files <- imap(files, \(x, path) combine(x, other[[path]], ending))
   }
-  iwalk(files, \(x, path) write_json(x, out, season, path))
+  iwalk(files, \(x, path) write_json(x, out, season, path, digits = if (startsWith(path, "goalies")) 8 else 4))
 }
 
 nested_talent <- function(tbl) {
@@ -138,7 +138,7 @@ season_files <- function(d, season, extras = NULL, elo_history = NULL) {
 
   similar <- similar_players(now) |> nest(similar = -player_id)
   shots_by <- reg_shots |>
-    transmute(player_id, game_id, period, clock, x = round(x_att, 1), y = round(y_att, 1),
+    transmute(player_id, game_id, period, t = seconds, x = round(x_att, 1), y = round(y_att, 1),
               ft = round(distance), type = shot_type, strength, goal = is_goal, empty_net,
               xg = round(xg, 3)) |>
     nest(shots = -player_id)
@@ -160,7 +160,9 @@ season_files <- function(d, season, extras = NULL, elo_history = NULL) {
   }
 
   # ---- Goalies ----
+  goalie_log <- goalie_games(d) |> filter(season == .env$season)
   goalies <- goalie_seasons(d) |> filter(season == .env$season)
+  check_goalie_totals(goalie_log, goalies)
   faced <- reg_shots |>
     filter(!empty_net) |>
     mutate(danger = danger_levels(xg))
@@ -178,19 +180,16 @@ season_files <- function(d, season, extras = NULL, elo_history = NULL) {
   if (!is.null(extras)) {
     files[["goalies.json"]] <- left_join(files[["goalies.json"]], nested_talent(extras$goalies), by = "id")
   }
-  goalie_log <- d$goalies |>
-    filter(season == .env$season, game_type == "regular") |>
-    left_join(summarise(faced, xg_against = sum(xg), .by = c(game_id, goalie_id)),
-              by = c("game_id", "player_id" = "goalie_id")) |>
+  goalie_log <- goalie_log |>
     left_join(select(sched, game_id, home_id, away_id), by = "game_id") |>
     arrange(date, game_id) |>
     transmute(player_id, game_id, date, opponent = if_else(team_id == home_id, away_id, home_id),
               home = team_id == home_id, minutes, saves, goals_against, shots_against,
-              xg_against = round(xg_against, 2))
+              xg_against = round(xg_against, 2), saved_above_xg)
   for (id in goalies$player_id) {
     mine <- filter(faced, goalie_id == id)
     files[[paste0("goalies/", id, ".json")]] <- list(
-        shots = transmute(mine, game_id, period, clock, x = round(x_att, 1), y = round(y_att, 1),
+        shots = transmute(mine, game_id, period, t = seconds, x = round(x_att, 1), y = round(y_att, 1),
                           ft = round(distance), type = shot_type, strength, goal = is_goal, xg = round(xg, 3)),
         danger = mine |> count_danger(),
         games = goalie_log |> filter(player_id == id) |> select(-player_id)
@@ -198,7 +197,7 @@ season_files <- function(d, season, extras = NULL, elo_history = NULL) {
   }
 
   # ---- Teams ----
-  table <- standings(results) |> filter(season == .env$season) |> select(-season)
+  table <- standings(results, sched) |> select(-season)
   if (!is.null(extras)) {
     table <- table |>
       left_join(extras$odds, by = "team_id") |>
@@ -284,17 +283,25 @@ replay_files <- function(d, season) {
       y = round(if_else(shot & !is.na(sy), sy, y_home), 1)
     ) |>
     arrange(game_id, seconds, row) |>
-    transmute(game_id, event, period, clock, t = seconds, team = team_id, player_id, player,
-              player_two, player_three = if_else(event == "goal", player_three, NA),
+    # The primary participant in a penalty is the offender, never the server.
+    transmute(game_id, event, period, t = seconds, team = team_id,
+              player_id = if_else(event == "penalty", penalized_id, player_id),
+              player = if_else(event == "penalty", penalized, player),
+              player_two = if_else(event == "penalty", NA, player_two),
+              player_three = if_else(event == "goal", player_three, NA),
+              served_by_id, served_by, penalty_goalie,
               x, y, type, strength, empty_net, xg = round(xg, 3), penalty,
               minutes = penalty_minutes)
   split(select(events, -game_id), paste0("games/", events$game_id, ".json"))
 }
 
-export_meta <- function(d, season, models, checks, out) {
+export_meta <- function(d, season, models, checks, out, fingerprints) {
   write_json(rename(teams, id = team_id), out, "teams.json")
   p <- models$projection
   g <- models$game
+  # Saved models from before the time-split correction have invalid test scores.
+  report <- models$bayes$report
+  if (!isTRUE(report$talent_holdout)) report[c("talent", "talent_seasons", "talent_shots")] <- NULL
   write_json(
     c(models$checks, list(
       settings = list(
@@ -307,7 +314,7 @@ export_meta <- function(d, season, models, checks, out) {
         season_sims = settings$n_season_sims, player_sims = settings$n_sims
       ),
       comparisons = models$comparisons,
-      bayes = models$bayes$report
+      bayes = report
     )),
     out, "model_checks.json"
   )
@@ -320,6 +327,7 @@ export_meta <- function(d, season, models, checks, out) {
   write_json(
     list(
       updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+      source = fingerprints,
       season = season,
       seasons = map(with_games, \(s) list(id = s, label = season_label(s))),
       games_included = n_distinct(filter(d$events, season == .env$season)$game_id),
