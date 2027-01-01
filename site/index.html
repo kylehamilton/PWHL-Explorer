@@ -46,5 +46,22 @@ function pwhlHelp(text) { var p = document.querySelector('main .loading'); if (p
 if (location.protocol === 'file:') pwhlHelp('This page was opened straight from a folder, and browsers block that. Run preview.R, then go to http://127.0.0.1:4321 in your browser.');
 </script>
 <script type="module" src="js/main.js" onerror="if (location.protocol !== 'file:') pwhlHelp('The file js/main.js did not load. Unzip the whole folder first, run preview.R from inside it, then reload this page.')"></script>
+<script>
+// Visitor counts by GoatCounter. Every page here shares one address and differs
+// only after the #, so give each its own name, such as /player-34, and count
+// again when the visitor moves to another page.
+window.goatcounter = { path: function () { return '/' + (location.hash.slice(1).split('?')[0] || 'league'); } };
+(function () {
+  var wait;
+  addEventListener('hashchange', function () {
+    if (location.hash === '#main') return; // the "Skip to content" link
+    clearTimeout(wait);
+    // Wait a moment, so the page has its new title.
+    wait = setTimeout(function () { if (window.goatcounter.count) window.goatcounter.count(); }, 800);
+  });
+})();
+</script>
+<script data-goatcounter="https://kylehamilton.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>
