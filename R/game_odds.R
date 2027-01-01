@@ -14,7 +14,7 @@
 game_margins <- function(results) {
   results |>
     filter(home) |>
-    transmute(season, game_id, date, home_id = team_id, away_id = opponent_id,
+    transmute(season, game_id, game_type, date, home_id = team_id, away_id = opponent_id,
               goal_margin = if_else(decided == "shootout", 0L, gf - ga),
               xg_margin = xg - xga, total = gf + ga - (decided == "shootout"),
               home_win = won, decided)
@@ -58,9 +58,11 @@ result_odds <- function(margin, total) {
 # Rate teams before each game day of a season, using only earlier games.
 walk_forward <- function(margins, season, w, k, carry) {
   past <- filter(margins, season < .env$season)
-  edge <- mean(past$goal_margin)
-  total <- mean(past$total)
-  last <- filter(past, season == .env$season - 1)
+  past_reg <- filter(past, game_type == "regular")
+  if (!nrow(past_reg)) past_reg <- past
+  edge <- mean(past_reg$goal_margin)
+  total <- mean(past_reg$total)
+  last <- filter(past_reg, season == .env$season - 1)
   prior <- if (nrow(last)) carry * rate_teams(last, c(), w, 4, edge)$rating else c()
   now <- filter(margins, season == .env$season)
 
@@ -74,7 +76,10 @@ walk_forward <- function(margins, season, w, k, carry) {
     list_rbind()
 }
 
-log_loss <- function(y, p) -mean(y * log(p) + (1 - y) * log(1 - p))
+log_loss <- function(y, p) {
+  p <- pmin(pmax(p, 1e-15), 1 - 1e-15)
+  -mean(y * log(p) + (1 - y) * log(1 - p))
+}
 
 tune_game_model <- function(margins, seasons) {
   # A short list on purpose: a few hundred games cannot support fine tuning.
@@ -88,12 +93,16 @@ tune_game_model <- function(margins, seasons) {
 
 current_ratings <- function(margins, season, params) {
   past <- filter(margins, season < .env$season)
-  edge <- mean(past$goal_margin)
-  last <- filter(past, season == .env$season - 1)
+  past_reg <- filter(past, game_type == "regular")
+  if (!nrow(past_reg)) past_reg <- past
+  edge <- mean(past_reg$goal_margin)
+  last <- filter(past_reg, season == .env$season - 1)
   prior <- if (nrow(last)) params$carry * rate_teams(last, c(), params$w, 4, edge)$rating else c()
-  sigma <- sd(params$w * past$goal_margin + (1 - params$w) * past$xg_margin)
-  out <- rate_teams(filter(margins, season == .env$season), prior, params$w, params$k, edge, sigma)
-  c(out, edge = edge, total = mean(past$total))
+  sigma <- sd(params$w * past_reg$goal_margin + (1 - params$w) * past_reg$xg_margin)
+  now <- filter(margins, season == .env$season, game_type == "regular")
+  if (!nrow(now)) now <- filter(margins, season == .env$season)
+  out <- rate_teams(now, prior, params$w, params$k, edge, sigma)
+  c(out, edge = edge, total = mean(past_reg$total))
 }
 
 # Every model's odds for games still to come.
@@ -122,6 +131,14 @@ win_odds <- function(schedule, season, elo, ratings, inputs, regression, goal_dr
 # play_with_ratings (below), play_with_elo (elo.R) or play_with_goal_model (bayes.R).
 simulate_season <- function(table, schedule, season, play_game, n = settings$n_season_sims) {
   left <- filter(schedule, season == .env$season, !final, game_type == "regular") |> arrange(date, game_id)
+  # In the first week, some teams have not played yet. Start them at zero.
+  missing_ids <- setdiff(union(left$home_id, left$away_id), table$team_id)
+  if (length(missing_ids)) {
+    zeros <- tibble(team_id = missing_ids, points = 0L, rw = 0L, otw = 0L, sow = 0L, gf = 0L, ga = 0L) |>
+      left_join(select(teams, team_id, conference), by = "team_id")
+    if (season < first_conference_season) zeros$conference <- "League"
+    table <- bind_rows(table, zeros)
+  }
   ids <- table$team_id
   start <- \(values) matrix(values, length(ids), n, dimnames = list(ids, NULL))
   pts <- start(table$points)
@@ -144,7 +161,7 @@ simulate_season <- function(table, schedule, season, play_game, n = settings$n_s
   }
 
   # One number that sorts by points, regulation wins, wins, then goal difference.
-  key <- pts * 1e6 + rw * 1e4 + wins * 1e2 + gd + matrix(runif(length(pts)), nrow(pts)) * 0.5
+  key <- pts * 1e9 + rw * 1e6 + wins * 1e3 + (gd + 500) + matrix(runif(length(pts)), nrow(pts)) * 0.5
   place <- matrix(0L, length(ids), n)
   for (conf in unique(table$conference)) {
     rows <- which(table$conference == conf)

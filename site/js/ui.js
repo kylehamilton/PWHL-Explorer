@@ -25,16 +25,21 @@ export const recall = (k) => { try { return localStorage.getItem(k); } catch { r
 
 // ---- Formatting ----
 const minus = (t) => t.replace('-', '\u2212');
+const bad = (v) => v === null || v === undefined || Number.isNaN(v);
 export const fmt = {
-  n: (v) => (v === null || v === undefined ? '–' : minus(String(Math.round(v)))),
-  d1: (v) => (v === null || v === undefined ? '–' : minus(v.toFixed(1))),
-  d2: (v) => (v === null || v === undefined ? '–' : minus(v.toFixed(2))),
-  sign: (v) => (v === null || v === undefined ? '–' : (v > 0.05 ? '+' : '') + minus(Math.abs(v) < 0.05 ? '0.0' : v.toFixed(1))),
-  signN: (v) => (v > 0 ? '+' : '') + minus(String(v)),
-  pct: (v) => (v === null || v === undefined || Number.isNaN(v) ? '–' : Math.round(v * 100) + '%'),
-  odds: (v) => (v > 0.99 ? 'Over 99%' : v < 0.01 ? 'Under 1%' : Math.round(v * 100) + '%'),
-  sv: (v) => (v === null || v === undefined ? '–' : v.toFixed(3).replace(/^0/, '')),
-  clock: (min) => Math.floor(min) + ':' + String(Math.round((min % 1) * 60) % 60).padStart(2, '0')
+  n: (v) => (bad(v) ? '–' : minus(String(Math.round(v)))),
+  d1: (v) => (bad(v) ? '–' : minus(v.toFixed(1))),
+  d2: (v) => (bad(v) ? '–' : minus(v.toFixed(2))),
+  sign: (v) => (bad(v) ? '–' : (v > 0.05 ? '+' : '') + minus(Math.abs(v) < 0.05 ? '0.0' : v.toFixed(1))),
+  signN: (v) => (bad(v) ? '–' : (v > 0 ? '+' : '') + minus(String(v))),
+  pct: (v) => (bad(v) ? '–' : Math.round(v * 100) + '%'),
+  odds: (v) => (bad(v) ? '–' : v > 0.99 ? 'Over 99%' : v < 0.01 ? 'Under 1%' : Math.round(v * 100) + '%'),
+  sv: (v) => (bad(v) ? '–' : v.toFixed(3).replace(/^0/, '')),
+  clock: (min) => {
+    if (bad(min)) return '–';
+    const sec = Math.max(0, Math.round(min * 60));
+    return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  }
 };
 export const day = (iso, long) => {
   const [y, m, d] = iso.split('-').map(Number);
@@ -64,8 +69,9 @@ export function tip(node, title, lines) {
 
 // ---- Sortable table ----
 // cols: [{key, label, long, fmt, left, get, cell, csv}]
-export function table({ cols, rows, caption, label, sort, desc = true, limit, rowClass, wrap }) {
-  let by = sort, down = desc, showAll = !limit;
+// memory: an object that keeps the visitor's sort when the table is drawn again.
+export function table({ cols, rows, caption, label, sort, desc = true, limit, rowClass, wrap, memory = {} }) {
+  let by = memory.by ?? sort, down = memory.down ?? desc, showAll = !limit;
   const box = h('div', { class: 'stack', style: 'gap:10px' });
   const value = (c, r) => (c.get ? c.get(r) : r[c.key]);
   const draw = (focusKey) => {
@@ -85,7 +91,7 @@ export function table({ cols, rows, caption, label, sort, desc = true, limit, ro
       'aria-sort': c.key === by ? (down ? 'descending' : 'ascending') : null
     }, sort === undefined || c.fixed ? c.label : h('button', {
       type: 'button', class: 'sort', 'data-k': c.key, 'aria-label': c.long || c.label,
-      onclick: () => { if (by === c.key) down = !down; else { by = c.key; down = !c.left && !c.name; } draw(c.key); }
+      onclick: () => { if (by === c.key) down = !down; else { by = c.key; down = !c.left && !c.name; } Object.assign(memory, { by, down }); draw(c.key); }
     }, c.label))));
     const body = shown.map((r, i) => h('tr', { class: rowClass ? rowClass(r, i) : null, role: wrap ? 'row' : null }, cols.map((c) => {
       const v = value(c, r);
@@ -115,8 +121,9 @@ export function csvButton(name, cols, rows) {
   return h('button', {
     type: 'button', class: 'btn', onclick: () => {
       const list = typeof rows === 'function' ? rows() : rows;
+      const cs = typeof cols === 'function' ? cols() : cols;
       const quote = (v) => { const t = v === null || v === undefined ? '' : String(typeof v === 'number' ? +v.toFixed(4) : v); return /[",\n]/.test(t) ? '"' + t.replaceAll('"', '""') + '"' : t; };
-      const text = [cols.map((c) => quote(c.csv || c.long || c.label)), ...list.map((r) => cols.map((c) => quote(c.raw ? c.raw(r) : c.get ? c.get(r) : r[c.key])))]
+      const text = [cs.map((c) => quote(c.csv || c.long || c.label)), ...list.map((r) => cs.map((c) => quote(c.raw ? c.raw(r) : c.get ? c.get(r) : r[c.key])))]
         .map((l) => l.join(',')).join('\n');
       const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv' })), download: name + '.csv' });
       document.body.append(a); a.click(); a.remove();

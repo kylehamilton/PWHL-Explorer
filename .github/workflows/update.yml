@@ -25,7 +25,7 @@ jobs:
     # Changes you push yourself only need publishing.
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90             # the Monday refit runs the Bayesian models
     permissions:
       contents: write
     steps:

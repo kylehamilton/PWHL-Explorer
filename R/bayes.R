@@ -51,20 +51,24 @@ team_goal_data <- function(d, schedule = d$schedule) {
   schedule_inputs(schedule) |>
     semi_join(filter(schedule, final), by = "game_id") |>
     semi_join(d$events, by = "game_id") |>
+    left_join(select(schedule, game_id, game_type), by = "game_id") |>
     left_join(scored, by = c("game_id", "team_id")) |>
     mutate(goals = coalesce(goals, 0L), opponent = sum(team_id) - team_id, .by = game_id) |>
-    transmute(season, game_id, date, goals, home = as.integer(home), rest, team = factor(team_id),
-              opponent = factor(opponent), team_season = paste(team_id, season, sep = "_"),
+    transmute(season, game_id, date, goals, home = as.integer(home), rest,
+              playoff = as.integer(game_type == "playoffs"),
+              team = factor(team_id), opponent = factor(opponent),
+              team_season = paste(team_id, season, sep = "_"),
               opponent_season = paste(opponent, season, sep = "_"), year = factor(season))
 }
 
-team_goal_formula <- goals ~ home + rest + (1 | year) + (1 | team) + (1 | team_season) +
+team_goal_formula <- goals ~ home + rest + playoff + (1 | year) + (1 | team) + (1 | team_season) +
   (1 | opponent) + (1 | opponent_season)
 
 team_goal_priors <- function() c(
   brms::set_prior("normal(0.8, 0.3)", class = "Intercept"),     # about 2.2 goals a game
   brms::set_prior("normal(0, 0.2)", class = "b", coef = "home"),
   brms::set_prior("normal(0, 0.05)", class = "b", coef = "rest"),
+  brms::set_prior("normal(0, 0.2)", class = "b", coef = "playoff"),
   brms::set_prior("normal(0, 0.2)", class = "sd")
 )
 
@@ -91,6 +95,7 @@ team_goal_draws <- function(fit, season) {
     out
   }
   list(base = draws$b_Intercept + effect("year", season), home = draws$b_home, rest = draws$b_rest,
+       playoff = if ("b_playoff" %in% names(draws)) draws$b_playoff else rep(0, n),
        attack = side("team"), defense = side("opponent"))
 }
 
@@ -104,16 +109,20 @@ goal_model_odds <- function(draws, schedule, ids, late_share) {
     left_join(rename(rest, away_id = team_id, away_rest = rest), by = c("game_id", "away_id")) |>
     filter(game_id %in% ids)
   goals <- 0:14
+  po_eff <- if (!is.null(draws$playoff)) draws$playoff else rep(0, length(draws$base))
   games |>
-    transmute(game_id, home_win = pmap_dbl(list(as.character(home_id), as.character(away_id), home_rest, away_rest), \(h, a, rh, ra) {
-      lh <- exp(draws$base + draws$home + draws$rest * rh + draws$attack[, h] + draws$defense[, a])
-      la <- exp(draws$base + draws$rest * ra + draws$attack[, a] + draws$defense[, h])
-      ph <- outer(goals, lh, dpois)
-      pa <- outer(goals, la, dpois)
-      win <- colSums(ph[-1, ] * apply(pa, 2, cumsum)[-15, ])
-      lose <- colSums(pa[-1, ] * apply(ph, 2, cumsum)[-15, ])
-      (1 - late_share) * mean(win / (win + lose)) + late_share / 2
-    }))
+    transmute(game_id, home_win = pmap_dbl(
+      list(as.character(home_id), as.character(away_id), home_rest, away_rest, as.integer(game_type == "playoffs")),
+      \(h, a, rh, ra, po) {
+        lh <- exp(draws$base + draws$home + draws$rest * rh + po_eff * po + draws$attack[, h] + draws$defense[, a])
+        la <- exp(draws$base + draws$rest * ra + po_eff * po + draws$attack[, a] + draws$defense[, h])
+        ph <- outer(goals, lh, dpois)
+        pa <- outer(goals, la, dpois)
+        win <- colSums(ph[-1, ] * apply(pa, 2, cumsum)[-15, ])
+        lose <- colSums(pa[-1, ] * apply(ph, 2, cumsum)[-15, ])
+        (1 - late_share) * mean(win / (win + lose)) + late_share / 2
+      }
+    ))
 }
 
 # The season simulation. Each simulated season uses one posterior draw, so the
@@ -190,13 +199,23 @@ fit_scoring <- function(data, ...) {
 }
 
 # Draws of each player's rate per 60 minutes, on the log scale: one row per
-# draw, one column per player. The last two columns stand for a rookie forward
-# and a rookie defender, for anyone who debuts before the next refit.
+# draw, one column per player. Includes returning veterans who have not yet
+# debuted this season, plus two rookie templates for newcomers.
 scoring_draws <- function(fit, data, season) {
   now <- filter(data, season == .env$season)
+  returning <- data |>
+    filter(season < .env$season, !player_id %in% now$player_id) |>
+    arrange(season) |>
+    summarise(defense = last(defense), rookie = 0L,
+              age = pmin(pmax(last(age) + (.env$season - last(season)) / 5, -1.4), 2.2),
+              person = as.character(last(person)),
+              person_season = paste(last(player_id), .env$season, sep = "_"),
+              team_season = paste(last(team_id), .env$season, sep = "_"),
+              .by = player_id) |>
+    select(-player_id)
   newcomers <- tibble(defense = 0:1, rookie = 1L, age = -0.6, person = c("new_F", "new_D"),
                       person_season = person, team_season = "new")
-  people <- bind_rows(mutate(now, person = as.character(person)), newcomers) |> mutate(log_hours = 0)
+  people <- bind_rows(mutate(now, person = as.character(person)), returning, newcomers) |> mutate(log_hours = 0)
   keep <- round(seq(1, brms::ndraws(fit), length.out = settings$bayes_draws))
   set.seed(settings$seed)
   map(c(goals = "goals", assists = "assists"), \(y) {
@@ -283,7 +302,7 @@ talent_table <- function(fit, data, group) {
 
 # A test of a past date never changes, so its result is kept in a file and only
 # new weeks are fitted. Raise the version after changing a model above.
-bayes_test_version <- 1
+bayes_test_version <- 2
 bayes_tests <- function(file = "models/bayes_tests.rds") {
   saved <- if (file.exists(file)) readRDS(file) else NULL
   if (!identical(saved$version, bayes_test_version)) saved <- list(version = bayes_test_version)
@@ -297,7 +316,11 @@ bayes_tests <- function(file = "models/bayes_tests.rds") {
   }
 }
 
-late_share_before <- \(margins, season) mean(filter(margins, season < .env$season)$decided != "regulation")
+late_share_before <- \(margins, season) {
+  past <- filter(margins, season < .env$season)
+  reg <- if ("game_type" %in% names(past)) filter(past, game_type == "regular") else past
+  mean((if (nrow(reg)) reg else past)$decided != "regulation")
+}
 
 # Win odds: refit every week on the games played so far, then predict that week.
 test_goal_odds <- function(d, margins, seasons, test) {

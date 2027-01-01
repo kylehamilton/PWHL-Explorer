@@ -3,11 +3,13 @@
 
 xg_variables <- tribble(
   ~id,           ~label,                 ~unit,      ~used_by, ~why,
-  "distance",    "Distance",             "ft",       "both",   "The strongest predictor. Enters as distance and log distance, because the first few feet matter most.",
-  "angle",       "Angle",                "degrees",  "ridge, boosted, textbook",  "Sharp angles leave less net to shoot at. Squared and crossed with distance, since angle matters more up close.",
+  "distance",    "Distance",             "ft",       "ridge, boosted, textbook", "The strongest predictor. Enters as distance, log distance, and crossed with shot type, because the first few feet matter most.",
+  "angle",       "Angle",                "degrees",  "ridge, boosted, textbook", "Sharp angles leave less net to shoot at. Squared and crossed with distance, since angle matters more up close.",
   "x_att",       "Distance up ice",      "ft",       "smooth, boosted", "One axis of the smooth rink surface. The goal line is at 89.",
   "from_center", "Distance off center",  "ft",       "smooth, boosted", "The other axis. Left and right are pooled to halve the noise.",
-  "shot_type",   "Shot type",            "",         "both",   "Tips, slap shots and backhands beat goalies at different rates from the same spot.",
+  "behind_net",  "Behind the goal line", "",         "ridge, boosted", "Shots from past x = 89 (wraparounds and bank attempts) behave differently from open-ice angles.",
+  "outside_zone","Outside the blue line","",         "ridge, boosted", "Long shots from past the offensive blue line (x < 25) score much less often than a smooth distance tail predicts.",
+  "shot_type",   "Shot type",            "",         "both",   "Tips, slap shots and backhands beat goalies at different rates, and their drop-off with distance differs.",
   "rebound",     "Rebound",              "",         "both",   "A shot within 3 seconds of a teammate\u2019s shot. The goalie is often out of position.",
   "side_change", "Rebound across the net", "",       "both",   "A rebound shot from the other side of the rink, which makes the goalie move. Added in the December 2026 review.",
   "quick",       "Quick shot",           "",         "both",   "Within 4 seconds of any other event. Stands in for rushes and turnovers, which the feed does not record.",
@@ -52,7 +54,8 @@ win_variables <- tribble(
   "travel",        "Travel",                "1,000 km", "regression",        "Distance from the last game\u2019s city.",
   "neutral",       "Neutral site",          "",        "regression",         "More than 100 km from the home team\u2019s base, where home ice may be worth less.",
   "reg_goals",     "Goals in regulation",   "goals",   "bayes",              "What the Bayesian model predicts for each side. Overtime is left out because it is three on three.",
-  "home_side",     "Home ice",              "",        "bayes",              "Home teams score more. The other models measure home ice from results, not as a variable."
+  "home_side",     "Home ice",              "",        "bayes",              "Home teams score more. The other models measure home ice from results, not as a variable.",
+  "playoff",       "Playoff game",          "",        "bayes",              "Playoff games are tighter and lower-scoring, so separating them keeps regular-season scoring levels unbiased."
 )
 
 playoff_variables <- tribble(
@@ -97,6 +100,7 @@ describe_xg <- function(shots) {
   x <- xg_inputs(filter(shots, !empty_net))
   columns <- list(
     distance = x$distance, angle = x$angle, x_att = x$x_att, from_center = x$from_center,
+    behind_net = yes_no(x$behind_net), outside_zone = yes_no(x$outside_zone),
     shot_type = fct_label(x$shot_type, c(Default = "Not given")),
     rebound = yes_no(x$rebound), side_change = yes_no(x$side_change), quick = yes_no(x$quick),
     puck_speed = x$puck_speed, lead = x$lead, gap = pmin(coalesce(x$gap, 60), 60), home = yes_no(x$is_home),
@@ -124,7 +128,7 @@ describe_games <- function(margins, elo_games, table, team_goals) {
   played <- filter(table, played == 1)
   columns <- c(
     list(elo_gap = elo_games$gap, goal_margin = margins$goal_margin, decided = end, xg_margin = margins$xg_margin),
-    as.list(played[setdiff(game_inputs, "neutral")]), list(neutral = yes_no(played$neutral), reg_goals = team_goals$goals, home_side = yes_no(team_goals$home))
+    as.list(played[setdiff(game_inputs, "neutral")]), list(neutral = yes_no(played$neutral), reg_goals = team_goals$goals, home_side = yes_no(team_goals$home), playoff = yes_no(team_goals$playoff))
   )
   summarise_variables(win_variables, columns)
 }
@@ -164,6 +168,8 @@ test_xg_variables <- function(d) {
     ~id,             ~label,                          ~used,
     "puck_speed",    "Puck speed since the last event", TRUE,
     "side_change",   "Rebound across the net",        TRUE,
+    "behind_net",    "Behind the goal line",          TRUE,
+    "outside_zone",  "Outside the blue line",         TRUE,
     "after_faceoff", "Within 4 s of a faceoff",       FALSE,
     "after_block",   "Within 4 s of a blocked shot",  FALSE,
     "same_team",     "Shooting team had the last event", FALSE,
@@ -173,7 +179,7 @@ test_xg_variables <- function(d) {
     "defender",      "Shooter is a defender",         FALSE,
     "off_wing",      "Shot from the off side",        FALSE
   )
-  start <- list(plain = base, full = update(base, . ~ . + puck_speed + side_change))
+  start <- list(plain = base, full = update(base, . ~ . + puck_speed + side_change + behind_net + outside_zone))
   fits <- map(start, \(f) glm(f, binomial, x))
   spec |>
     mutate(map2(id, used, \(v, u) {

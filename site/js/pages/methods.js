@@ -53,13 +53,13 @@ function modelPanel(kind, checks, info) {
   const numbers = vars.filter((v) => v.summary.type === 'number'), groups = vars.filter((v) => v.summary.type === 'category');
   const plotCol = { key: 'plot', label: 'Distribution', left: true, cell: (r) => spark(r.summary, r.label) };
   return [
-    m.options.map((o, i) => h('div', { class: 'model' }, h('h3', null, o.name, i ? null : [' ', h('span', { class: 'chip ok' }, 'Default')]), o.about(checks.settings).map((t) => h('p', null, t)))),
+    m.options.map((o, i) => h('div', { class: 'model' }, h('h3', null, o.name, i ? null : [' ', h('span', { class: 'chip ok' }, 'Default')]), o.about(checks).map((t) => h('p', null, t)))),
     h('div', { class: 'controls' }, modelSelect(kind, 'use-' + kind, 'Use on this site')),
     h('h3', null, 'How they compare'), h('p', { class: 'soft prose' }, c.note(checks.comparisons.notes)),
     table({ label: 'How the models compare', rows: checks.comparisons[kind], cols: [{ key: 'model', label: 'Model', name: true, cell: (r) => (r.model === 'baseline' ? c.base : names[r.model]) }, ...c.cols] }),
     h('h3', null, 'Variables and why they are used'),
     table({ wrap: true, label: 'Variables', rows: vars, cols: [{ key: 'label', label: 'Variable', name: true }, { key: 'used_by', label: 'Used by', left: true, get: (r) => uses(r.used_by) }, { key: 'why', label: 'Why', left: true }] }),
-    h('h3', null, 'Summary statistics'), h('p', { class: 'soft prose' }, SAMPLE[kind]),
+    h('h3', null, 'Summary statistics'), h('p', { class: 'soft prose' }, typeof SAMPLE[kind] === 'function' ? SAMPLE[kind]() : SAMPLE[kind]),
     table({ label: 'Summary statistics', rows: numbers, cols: [{ key: 'label', label: 'Variable', name: true, cell: (r) => [r.label, r.unit ? h('span', { class: 'soft', style: 'font-weight:400' }, `, ${r.unit}`) : ''] }, plotCol,
       ...[['mean', 'Mean'], ['sd', 'SD'], ['min', 'Min'], ['median', 'Median'], ['max', 'Max']].map(([k, label]) => ({ key: k, label, get: (r) => near(r.summary[k]) })), { key: 'n', label: 'n', get: (r) => r.summary.n.toLocaleString('en-US') }] }),
     groups.length ? table({ label: 'Categories', wrap: true, rows: groups, cols: [{ key: 'label', label: 'Category', name: true }, plotCol, { key: 'levels', label: 'Shares', left: true, get: (r) => r.summary.levels.map((l) => `${l.level} ${fmt.pct(l.share)}`).join(', ') + ` (n = ${r.summary.n.toLocaleString('en-US')})` }] }) : null,
@@ -71,13 +71,13 @@ const SAMPLE = {
   xg: 'Every shot on goal since 2023-24, without empty-net shots.',
   projection: 'Players a quarter of the way into each finished season. Rates are already pulled toward the average, as the models use them.',
   win: 'Games since 2023-24 for margins and endings, and since 2024-25 for the rest. Gaps are home team minus visitor.',
-  playoffs: 'The 12 teams as of the last refit. Home edge has one value for each season.'
+  playoffs: () => `The ${app.teams.size} teams as of the last refit. Home edge has one value for each season.`
 };
 
 // The Bayesian models: what they say, and whether the sampler can be trusted.
 const BAYES = [
-  ['Team goals', 'goals ~ home + rest + (1 | season) + (1 | team / season) + (1 | opponent / season), Poisson',
-    'Attack and defense for every team. Each has a long-run part and a part for the season, so a team can change from year to year and an expansion team starts at average.'],
+  ['Team goals', 'goals ~ home + rest + playoff + (1 | season) + (1 | team / season) + (1 | opponent / season), Poisson',
+    'Attack and defense for every team. Each has a long-run part and a part for the season, so a team can change from year to year and an expansion team starts at average. Playoff games get their own scoring shift so they do not pull regular-season projections.'],
   ['Scoring rates', 'goals, assists ~ position + rookie + age + age\u00b2 + offset(log hours) + (1 | player / season) + (1 | team : season), Poisson',
     'Goals and assists are fitted together with linked player effects. It sets the Bayesian player projections.'],
   ['Shooting and goaltending talent', 'goal ~ offset(logit xG) + (1 | shooter) + (1 | goalie) + (1 | defending team : season), Bernoulli',
@@ -88,7 +88,7 @@ const TALENT = { xg: 'Expected goals only', shooter: 'With the shooter', goalie:
 
 function bayesian(b) {
   const sign = (v) => (v > 0.005 ? '+' : v < -0.005 ? '\u2212' : '') + fmt.d2(Math.abs(v));
-  const show = (kind, v) => (kind === 'times' ? `${v >= 1 ? '+' : '\u2212'}${Math.round(Math.abs(v - 1) * 100)}%` : kind === 'spread' ? `\u00b1${Math.round((v - 1) * 100)}%` : fmt.d2(v));
+  const show = (kind, v) => (kind === 'times' ? `${v >= 1 ? '+' : '\u2212'}${Math.round(Math.abs(v - 1) * 100)}%` : kind === 'spread' ? `\u00d7${fmt.d2(v)}` : fmt.d2(v));
   const bad = b.sampler.filter((r) => r.rhat > 1.02 || r.ess < 400 || r.divergent > 0.005 * r.draws);
   const both = b.talent.find((r) => r.model === 'both');
   const helps = both.change + both.se < 0;

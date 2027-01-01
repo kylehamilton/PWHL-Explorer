@@ -2,7 +2,7 @@
 // Statuses come from model_checks.json, so they update when the models are refit.
 import { h, fmt, table, choices, dataTable, plural } from './ui.js';
 import { load, seasonLabel } from './data.js';
-import { plot } from './charts.js';
+import { plot, niceTicks } from './charts.js';
 import { modelName, picked } from './models.js';
 
 const ok = (name, result, means) => ({ name, status: 'OK', result, means });
@@ -37,9 +37,13 @@ function xg(c) {
           dots: c.calibration.map((d) => ({ x: d.predicted, y: d.observed, low: d.low, high: d.high, miss: d.predicted < d.low || d.predicted > d.high })),
           tips: (d) => [`Predicted ${fmt.d1(d.x * 100)}%`, [`Actual ${fmt.d1(d.y * 100)}%`]] });
       }, () => dataTable(null, [{ key: 'predicted', label: 'Predicted', name: true, cell: (r) => fmt.d1(r.predicted * 100) + '%' }, { key: 'observed', label: 'Actual', get: (r) => fmt.d1(r.observed * 100) + '%' }, { key: 'n', label: 'Shots' }], c.calibration)],
-      ['Binned residuals by distance', 'About 95% of dots should be inside the band.', () => plot({ x: [0, 75], y: [-0.04, 0.04], xt: [0, 20, 40, 60].map((v) => [v, v]), yt: [[-0.03, '\u22123%'], [0, '0'], [0.03, '+3%']], xLabel: 'Shot distance (feet)',
-        lines: [c.distance.map((d) => [d.distance, d.band]), c.distance.map((d) => [d.distance, -d.band])], label: `Average error by shot distance. ${10 - out.length} of 10 groups are inside the 95 percent band.`,
-        dots: c.distance.map((d) => ({ x: d.distance, y: d.residual, miss: !d.inside })), tips: (d) => [`About ${Math.round(d.x)} feet`, [`${fmt.signN(+(d.y * 100).toFixed(1))} points off`]] }),
+      ['Binned residuals by distance', 'About 95% of dots should be inside the band.', () => {
+        const yMax = Math.max(0.04, Math.ceil(Math.max(...c.distance.map((d) => Math.max(Math.abs(d.residual), d.band))) * 100) / 100);
+        const yStep = Math.round(yMax * 75) / 100;
+        return plot({ x: [0, 75], y: [-yMax, yMax], xt: [0, 20, 40, 60].map((v) => [v, v]), yt: [[-yStep, `\u2212${Math.round(yStep * 100)}%`], [0, '0'], [yStep, `+${Math.round(yStep * 100)}%`]], xLabel: 'Shot distance (feet)',
+          lines: [c.distance.map((d) => [d.distance, d.band]), c.distance.map((d) => [d.distance, -d.band])], label: `Average error by shot distance. ${10 - out.length} of 10 groups are inside the 95 percent band.`,
+          dots: c.distance.map((d) => ({ x: d.distance, y: d.residual, miss: !d.inside })), tips: (d) => [`About ${Math.round(d.x)} feet`, [`${fmt.signN(+(d.y * 100).toFixed(1))} points off`]] });
+      },
       () => dataTable(null, [{ key: 'distance', label: 'Feet', name: true, cell: (r) => fmt.n(r.distance) }, { key: 'residual', label: 'Error', get: (r) => fmt.signN(+(r.residual * 100).toFixed(1)) + '%' }, { key: 'band', label: 'Band', get: (r) => '±' + fmt.d1(r.band * 100) + '%' }], c.distance)],
       ['Goals above xG by home rink', 'Bars should cross zero.', () => {
         const m = Math.ceil(Math.max(...c.rinks.map((r) => Math.abs(r.per_100) + r.margin)));
@@ -66,15 +70,21 @@ function projection(c) {
       limit('Availability', 'Role, team and health held fixed.')
     ],
     plots: [
-      ['Posterior predictive check', 'Dots (simulated) should land on the bars (actual).', () => plot({ x: [-0.6, 4.6], y: [0, 0.8], xt: ['0', '1', '2', '3', '4+'].map((t, i) => [i, t]), yt: [[0, '0%'], [0.4, '40%'], [0.8, '80%']], xLabel: 'Points in a game',
-        bars: c.per_game.map((d) => [d.points, d.observed]), label: 'Share of games with 0, 1, 2, 3 and 4 or more points, actual and simulated.',
-        dots: c.per_game.map((d) => ({ x: d.points, y: d.simulated, low: d.low, high: d.high, miss: d.observed < d.low || d.observed > d.high })), tips: (d, i) => [`${i === 4 ? '4 or more' : i} points`, [`Actual ${fmt.d1(c.per_game[i].observed * 100)}%`, `Simulated ${fmt.d1(d.y * 100)}%`]] }),
+      ['Posterior predictive check', 'Dots (simulated) should land on the bars (actual).', () => {
+        const yMax = Math.max(0.8, Math.ceil(Math.max(...c.per_game.map((d) => Math.max(d.observed, d.high))) * 10) / 10);
+        return plot({ x: [-0.6, 4.6], y: [0, yMax], xt: ['0', '1', '2', '3', '4+'].map((t, i) => [i, t]), yt: [[0, '0%'], [yMax / 2, p0(yMax / 2)], [yMax, p0(yMax)]], xLabel: 'Points in a game',
+          bars: c.per_game.map((d) => [d.points, d.observed]), label: 'Share of games with 0, 1, 2, 3 and 4 or more points, actual and simulated.',
+          dots: c.per_game.map((d) => ({ x: d.points, y: d.simulated, low: d.low, high: d.high, miss: d.observed < d.low || d.observed > d.high })), tips: (d, i) => [`${i === 4 ? '4 or more' : i} points`, [`Actual ${fmt.d1(c.per_game[i].observed * 100)}%`, `Simulated ${fmt.d1(d.y * 100)}%`]] });
+      },
       () => dataTable(null, [{ key: 'points', label: 'Points', name: true, cell: (r) => (r.points === 4 ? '4+' : r.points) }, { key: 'observed', label: 'Actual', get: (r) => fmt.d1(r.observed * 100) + '%' }, { key: 'simulated', label: 'Simulated', get: (r) => fmt.d1(r.simulated * 100) + '%' }], c.per_game)],
       ['Range coverage', 'Dots should sit on the dashed line.', () => plot({ x: [0.4, 1], y: [0.4, 1], xt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), yt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), xLabel: 'Promised', lines: [[[0.4, 0.4], [1, 1]]], label: 'Promised against actual coverage of the projection ranges.',
         dots: c.coverage.map((d) => ({ x: d.promised, y: d.actual, miss: Math.abs(d.actual - d.promised) > 0.05 })), tips: (d) => [`Promised ${p0(d.x)}`, [`Actual ${p0(d.y)}`]] }),
       () => dataTable(null, [{ key: 'promised', label: 'Promised', name: true, cell: (r) => p0(r.promised) }, { key: 'actual', label: 'Actual', get: (r) => p0(r.actual) }], c.coverage)],
-      ['Projected against actual points', 'Each dot is a player. Closer to the line is better.', () => plot({ x: [0, top], y: [0, top], r: 3.5, xt: [0, 10, 20, 30].filter((v) => v <= top).map((v) => [v, v]), yt: [0, 10, 20, 30].filter((v) => v <= top).map((v) => [v, v]), xLabel: 'Projected points', lines: [[[0, 0], [top, top]]],
-        label: `Projected against actual points for ${c.scatter.length} players over the last three quarters of ${s}.`, dots: c.scatter.map((d) => ({ x: d.projected, y: d.actual })), tips: (d) => [`Projected ${d.x}`, [`Actual ${d.y}`]] }), () => null]
+      ['Projected against actual points', 'Each dot is a player. Closer to the line is better.', () => {
+        const ticks = niceTicks(top, 4).map((v) => [v, v]);
+        return plot({ x: [0, top], y: [0, top], r: 3.5, xt: ticks, yt: ticks, xLabel: 'Projected points', lines: [[[0, 0], [top, top]]],
+          label: `Projected against actual points for ${c.scatter.length} players over the last three quarters of ${s}.`, dots: c.scatter.map((d) => ({ x: d.projected, y: d.actual })), tips: (d) => [`Projected ${d.x}`, [`Actual ${d.y}`]] });
+      }, () => null]
     ]
   };
 }
@@ -90,8 +100,13 @@ function game(c, standings) {
       judge(inRange >= 0.75, 'Final-points coverage', `80% PI covers ${p0(inRange)}`, 'Near nominal.', 'Too narrow.'),
       limit('Lineups', 'Starting goalies and injuries are not known ahead of time.')
     ],
-    plots: [['Win odds against results', 'Bars should cross the dashed line.', () => plot({ x: [0.35, 0.7], y: [0, 1], xt: [0.4, 0.5, 0.6, 0.7].map((v) => [v, p0(v)]), yt: [0, 0.5, 1].map((v) => [v, p0(v)]), xLabel: 'Home team\u2019s chance to win', lines: [[[0.35, 0.35], [0.7, 0.7]]], label: 'Predicted against actual home wins for five groups of games.',
-      dots: c.calibration.map((d) => ({ x: d.predicted, y: d.observed, low: d.low, high: d.high, miss: d.predicted < d.low || d.predicted > d.high })), tips: (d) => [`Predicted ${p0(d.x)}`, [`Won ${p0(d.y)}`]] }),
+    plots: [['Win odds against results', 'Bars should cross the dashed line.', () => {
+      const xMin = Math.min(0.35, Math.floor(Math.min(...c.calibration.map((d) => d.predicted)) * 20) / 20 - 0.05);
+      const xMax = Math.max(0.7, Math.ceil(Math.max(...c.calibration.map((d) => d.predicted)) * 20) / 20 + 0.05);
+      const xTicks = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].filter((v) => v >= xMin && v <= xMax).map((v) => [v, p0(v)]);
+      return plot({ x: [xMin, xMax], y: [0, 1], xt: xTicks, yt: [[0, '0%'], [0.5, '50%'], [1, '100%']], xLabel: 'Home team\u2019s chance to win', lines: [[[xMin, xMin], [xMax, xMax]]], label: 'Predicted against actual home wins for five groups of games.',
+        dots: c.calibration.map((d) => ({ x: d.predicted, y: d.observed, low: d.low, high: d.high, miss: d.predicted < d.low || d.predicted > d.high })), tips: (d) => [`Predicted ${p0(d.x)}`, [`Won ${p0(d.y)}`]] });
+    },
     () => dataTable(null, [{ key: 'predicted', label: 'Predicted', name: true, cell: (r) => p0(r.predicted) }, { key: 'observed', label: 'Won', get: (r) => p0(r.observed) }, { key: 'n', label: 'Games' }], c.calibration)]]
   };
 }

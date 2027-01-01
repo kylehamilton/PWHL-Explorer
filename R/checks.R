@@ -2,7 +2,7 @@
 # never replaces a good site.
 
 check_data <- function(d, season, data_dir) {
-  now <- map(d, \(x) filter(x, season == .env$season))
+  now <- map(d, \(x) if ("season" %in% names(x)) filter(x, season == .env$season) else x)
   finals <- filter(now$schedule, final)
   missing <- setdiff(finals$game_id, now$events$game_id)
 

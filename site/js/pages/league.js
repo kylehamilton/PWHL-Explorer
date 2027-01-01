@@ -5,12 +5,26 @@ import { teamLink, playerLink, groupName, COLS } from '../metrics.js';
 import { scatter } from '../charts.js';
 import { teamColor } from '../theme.js';
 import { gameCard } from './games.js';
+import { playoffStatus } from '../schedule.js';
 
-export const standingsTable = (rows, title) => table({
+// A letter for the eye, and the full words for screen readers.
+const MARKS = { clinched: ['x', 'ok', 'clinched a playoff place'], eliminated: ['e', 'limit', 'out of the playoffs'] };
+const mark = (st) => {
+  const m = MARKS[st?.state];
+  return m ? h('span', { class: 'chip ' + m[1] }, h('span', { 'aria-hidden': 'true' }, m[0]), h('span', { class: 'vh' }, m[2])) : null;
+};
+const markKey = (rows, status) => {
+  const used = Object.keys(MARKS).filter((k) => rows.some((r) => status?.get(r.id)?.state === k));
+  return used.length ? h('ul', { class: 'key' }, used.map((k) => h('li', null, h('span', { class: 'chip ' + MARKS[k][1], 'aria-hidden': 'true' }, MARKS[k][0]), MARKS[k][2][0].toUpperCase() + MARKS[k][2].slice(1)))) : null;
+};
+export const standingsTable = (rows, title, status = null) => table({
   caption: title, sort: 'rank', desc: false, rows,
-  rowClass: (r) => (isCurrent() && r.rank === 4 ? 'cut' : null),
+  rowClass: (r) => (r.rank === 4 ? 'cut' : null),
   cols: [
-    { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).name, cell: (r) => teamLink(r.id) },
+    { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).name, cell: (r) => {
+      const st = status?.get(r.id);
+      return h('span', { class: 'who' }, teamLink(r.id), mark(st));
+    } },
     { key: 'gp', label: 'GP', long: 'Games played' },
     { key: 'points', label: 'Pts', long: 'Points', cell: (r) => h('b', null, r.points) },
     { key: 'rw', label: 'W', long: 'Regulation wins, 3 points' },
@@ -32,7 +46,7 @@ function leaders(list) {
   const draw = (k) => {
     const top = [...list].sort((a, b) => b[k] - a[k] || a.gp - b.gp).slice(0, 10);
     box.replaceChildren(...top.map((p) => h('li', null, playerLink(p), h('b', { class: 'num' }, k === 'xg' ? fmt.d1(p[k]) : p[k]),
-      h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${(100 * p[k]) / top[0][k]}%;background:${teamColor(team(p.team))}` })))));
+      h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${top[0][k] ? (100 * p[k]) / top[0][k] : 0}%;background:${teamColor(team(p.team))}` })))));
   };
   draw('points');
   return card('Leaders', choices('Leaders in', kinds, 'points', draw), box, h('a', { href: to('players') }, 'All players'));
@@ -88,6 +102,7 @@ export async function render() {
   const next = games.filter((g) => !g.final);
   const shown = isCurrent() ? done.slice(-4).reverse() : done.filter((g) => g.type === 'playoffs').slice(-4);
 
+  const status = isCurrent() ? playoffStatus(table_, games) : null;
   return {
     title: 'League',
     view: [
@@ -97,7 +112,7 @@ export async function render() {
         h('div', { class: 'games strip', tabindex: 0, role: 'region', 'aria-label': 'Results' }, shown.map(gameCard))),
       next.length ? h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Coming up'),
         h('div', { class: 'games strip', tabindex: 0, role: 'region', 'aria-label': 'Upcoming games' }, next.slice(0, 4).map(gameCard)), h('a', { href: to('predictions') }, 'All win odds')) : null,
-      h('div', { class: 'stack' }, groups.map((g) => h('section', { class: 'card' }, h('h2', null, g === 'League' ? 'Standings' : `${g}ern Conference`), standingsTable(table_.filter((t) => t.conference === g), g === 'League' ? 'Regular season' : 'The top four, above the line, make the playoffs.')))),
+      h('div', { class: 'stack' }, groups.map((g) => h('section', { class: 'card' }, h('h2', null, g === 'League' ? 'Standings' : `${g}ern Conference`), standingsTable(table_.filter((t) => t.conference === g), g === 'League' ? 'Regular season' : 'The top four, above the line, make the playoffs.', status), markKey(table_.filter((t) => t.conference === g), status)))),
       h('div', { class: 'grid three' }, leaders(list), hot(list), isCurrent() ? milestones(list) : null),
       chances(list)
     ]

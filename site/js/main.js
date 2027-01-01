@@ -3,6 +3,7 @@ import { h, hideTip } from './ui.js';
 import { app, start, seasonLabel } from './data.js';
 import { useTheme, watchDevice } from './theme.js';
 import { recallOptions, startOptions, setAnalyst, drawPanel, drawNotice } from './options.js';
+import { startSearch } from './search.js';
 import * as league from './pages/league.js';
 import * as players from './pages/players.js';
 import * as player from './pages/player.js';
@@ -29,20 +30,21 @@ const MENU = [['league', 'League'], ['players', 'Players'], ['compare', 'Compare
 
 const $ = (id) => document.getElementById(id);
 
-// #player-34-s2026 becomes {page: 'player', ids: [34], season: 2026}
+// #player-34-s2026?w=3,3,1 becomes {page: 'player', ids: [34], season: 2026, params: URLSearchParams}
 function readAddress() {
-  const parts = location.hash.slice(1).split('-').filter(Boolean);
+  const [path, qs = ''] = location.hash.slice(1).split('?');
+  const parts = path.split('-').filter(Boolean);
   const last = parts[parts.length - 1];
   const season = /^s\d{4}$/.test(last || '') ? +parts.pop().slice(1) : app.meta.season;
   const page = PAGES[parts[0]] ? parts[0] : 'league';
-  return { page, ids: parts.slice(1).map(Number).filter(Number.isFinite), season: app.meta.seasons.some((x) => x.id === season) ? season : app.meta.season };
+  return { page, ids: parts.slice(1).map(Number).filter(Number.isFinite), season: app.meta.seasons.some((x) => x.id === season) ? season : app.meta.season, params: new URLSearchParams(qs) };
 }
 
 let turn = 0;
 let cleanup = null;
 async function show(keepPlace) {
   const mine = ++turn;
-  const { page, ids, season } = readAddress();
+  const { page, ids, season, params } = readAddress();
   app.season = season;
   const [render, menu] = PAGES[page];
   hideTip();
@@ -62,7 +64,7 @@ async function show(keepPlace) {
   const main = $('main');
   if (!keepPlace) main.replaceChildren(h('p', { class: 'loading', role: 'status' }, 'Loading…'));
   try {
-    const out = await render({ ids, season });
+    const out = await render({ ids, season, params });
     if (mine !== turn) { out.cleanup?.(); return; }
     cleanup = out.cleanup || null;
     useTheme(out.team);
@@ -97,14 +99,16 @@ async function boot() {
   recallOptions();
   app.refresh = () => show(true);
   startOptions({ onLeaveMethods: () => { location.hash = 'league'; } });
+  startSearch();
   watchDevice(app.refresh);
   $('season').replaceChildren(...app.meta.seasons.map((x) => h('option', { value: x.id }, x.label)));
   $('season').addEventListener('change', (e) => {
     const s = +e.target.value;
-    const base = location.hash.slice(1).replace(/-s\d{4}$/, '') || 'league';
+    const [rawPath, qs] = location.hash.slice(1).split('?');
+    const base = rawPath.replace(/-s\d{4}$/, '') || 'league';
     // A game belongs to one season, so changing season goes back to the list.
     const page = base.startsWith('game-') ? 'games' : base;
-    location.hash = page + (s === app.meta.season ? '' : '-s' + s);
+    location.hash = page + (s === app.meta.season ? '' : '-s' + s) + (qs && page === base ? '?' + qs : '');
   });
   addEventListener('hashchange', () => show());
   // The skip link moves focus without changing the page address.

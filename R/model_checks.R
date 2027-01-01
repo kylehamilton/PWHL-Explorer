@@ -120,7 +120,7 @@ compare_projections <- function(results, rookies = integer()) {
     pts <- filter(r, stat == "points")
     new <- filter(pts, player_id %in% rookies)
     # Poisson deviance: like squared error, but fair to small counts.
-    deviance <- with(pts, 2 * mean(if_else(actual > 0, actual * log(pmax(actual, 1) / mean), 0) - (actual - mean)))
+    deviance <- with(pts, 2 * mean(if_else(actual > 0, actual * log(pmax(actual, 1) / pmax(mean, 1e-6)), 0) - (actual - mean)))
     tibble(model = name, mae = mean(abs(pts$median - pts$actual)), rmse = sqrt(mean((pts$mean - pts$actual)^2)),
            deviance = deviance, rookie_mae = mean(abs(new$median - new$actual)),
            crps = mean(map2_dbl(pts$draws, pts$actual, crps)),
@@ -191,6 +191,7 @@ bayes_estimates <- function(fits) {
     ~model,       ~term,                   ~label,                                       ~kind,
     "team_goals", "b_home",                "Home ice, effect on goals",                  "times",
     "team_goals", "b_rest",                "Each extra day of rest, effect on goals",    "times",
+    "team_goals", "b_playoff",             "Playoff game, effect on goals",              "times",
     "scoring",    "b_goals_rookie",        "Rookie, effect on goals per 60",             "times",
     "scoring",    "b_assists_rookie",      "Rookie, effect on assists per 60",           "times",
     "scoring",    "b_goals_defense",       "Defender, effect on goals per 60",           "times",

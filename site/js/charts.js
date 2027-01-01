@@ -114,14 +114,28 @@ export const miniMap = (shots, color, label) => {
 };
 
 // Where a team shoots more or less than average.
+function zoneName(cx, cy) {
+  // The faceoff circles run from 54 to 84 feet, and the blue line is at 25.
+  if (cx > 89) return 'Behind the net';
+  if (Math.abs(cy) <= 12.5) return cx >= 72 ? 'Inner slot' : cx >= 54 ? 'High slot' : 'Center point';
+  return (cy > 0 ? 'Left ' : 'Right ') + (cx >= 84 ? 'corner' : cx >= 54 ? 'circle' : cx >= 45 ? 'wing' : 'point');
+}
 export function heatMap(shots, grid, games, label) {
   const at = (c, r) => c * 17 + r;
-  const diff = new Float64Array(15 * 17);
+  const mine = new Float64Array(15 * 17);
+  const league = new Float64Array(15 * 17);
+  const gp = Math.max(1, games);
   for (const x of shots) {
     if (x.x < 25) continue;
-    diff[at(Math.min(Math.floor((x.x - 25) / 5), 14), Math.min(Math.floor((x.y + 42.5) / 5), 16))] += 1 / games;
+    const c = Math.max(0, Math.min(Math.floor((x.x - 25) / 5), 14));
+    const r = Math.max(0, Math.min(Math.floor((x.y + 42.5) / 5), 16));
+    mine[at(c, r)] += 1 / gp;
   }
-  for (const g of grid) diff[at(g.col, g.row)] -= g.per_game;
+  for (const g of grid) {
+    if (g.col >= 0 && g.col <= 14 && g.row >= 0 && g.row <= 16) league[at(g.col, g.row)] = g.per_game;
+  }
+  const diff = new Float64Array(15 * 17);
+  for (let i = 0; i < diff.length; i++) diff[i] = mine[i] - league[i];
   // Blend each square with its neighbors: single squares hold very few shots.
   const smooth = (src) => {
     const out = new Float64Array(src.length);
@@ -137,17 +151,43 @@ export function heatMap(shots, grid, games, label) {
     return out;
   };
   const v = smooth(smooth(diff));
+  const smMine = smooth(smooth(mine));
+  const smLeague = smooth(smooth(league));
   const top = Math.max(0.06, ...v.map(Math.abs));
   const id = 'clip' + Math.random().toString(36).slice(2);
   const cells = [];
   for (let c = 0; c < 15; c++) for (let r = 0; r < 17; r++) {
-    const z = v[at(c, r)] / top;
-    if (Math.abs(z) < 0.12) continue;
-    cells.push(s('rect', { x: X(-42.5 + 5 * r + 5), y: Y(25 + 5 * c + 5), width: 5.05, height: 5.05, fill: z > 0 ? 'var(--warm)' : 'var(--cool)', 'fill-opacity': (Math.abs(z) * 0.8).toFixed(2) }));
+    const idx = at(c, r);
+    const z = v[idx] / top;
+    const cx = 25 + 5 * c + 2.5, cy = -42.5 + 5 * r + 2.5;
+    const rect = s('rect', {
+      x: X(-42.5 + 5 * r + 5), y: Y(25 + 5 * c + 5), width: 5.05, height: 5.05,
+      fill: Math.abs(z) < 0.12 ? 'transparent' : z > 0 ? 'var(--warm)' : 'var(--cool)',
+      'fill-opacity': Math.abs(z) < 0.12 ? 0 : (Math.abs(z) * 0.8).toFixed(2)
+    });
+    if (smMine[idx] > 0.005 || smLeague[idx] > 0.005) {
+      const d = smMine[idx] - smLeague[idx];
+      tip(rect, zoneName(cx, cy), [
+        `${fmt.d2(smMine[idx])} shots/game vs ${fmt.d2(smLeague[idx])} league`,
+        `${d >= 0 ? '+' : '\u2212'}${fmt.d2(Math.abs(d))} per game (smoothed)`
+      ]);
+    }
+    cells.push(rect);
   }
   const svg = halfRink(
     s('clipPath', { id }, s('path', { d: 'M0.4 75V28A27.6 27.6 0 0 1 28 0.4H57A27.6 27.6 0 0 1 84.6 28V75Z' })),
     s('g', { 'clip-path': `url(#${id})` }, cells));
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  return svg;
+}
+export function teamShotMap(shots, label) {
+  const near = shots.filter((x) => x.x >= 23).sort((a, b) => a.goal - b.goal);
+  const svg = halfRink(near.map((x) => tip(s('circle', {
+    cx: X(x.y), cy: Y(x.x), r: 0.85 + Math.min(x.xg ?? 0.12, 0.6) * 4.8,
+    style: `fill:var(--${x.goal ? 'goal' : 'saved'});stroke:var(--${x.goal ? 'dot-ring' : 'saved-line'})`,
+    'stroke-width': x.goal ? 0.35 : 0.25, 'fill-opacity': x.goal ? 1 : 0.72
+  }), x.goal ? 'Goal' : 'Saved shot', [app.analyst ? `xG ${fmt.d2(x.xg)}` : `Scores about ${Math.max(1, Math.round((x.xg ?? 0) * 100))}% of the time`])));
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', label);
   return svg;
@@ -172,6 +212,7 @@ export function goalsVsXg(games) {
       s('text', { x: 30, y: hgt - 4 }, 'Game 1'), pts.length > 1 ? s('text', { x: w - 58, y: hgt - 4, 'text-anchor': 'end' }, 'Game ' + pts.length) : null,
       s('path', { d: path('x'), fill: 'none', style: 'stroke:var(--main)', 'stroke-width': 2, 'stroke-dasharray': '7 4', 'stroke-linejoin': 'round' }),
       s('path', { d: path('g'), fill: 'none', style: 'stroke:var(--line)', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }),
+      pts.length === 1 ? [s('circle', { cx: px(0), cy: py(x), r: 4, style: 'fill:var(--main)' }), s('circle', { cx: px(0), cy: py(g), r: 4, style: 'fill:var(--line)' })] : null,
       s('text', { class: 'strong', x: w - 50, y: (close ? mid + up * 9 : py(g)) + 5 }, 'Goals'),
       s('text', { class: 'strong', x: w - 50, y: (close ? mid - up * 9 : py(x)) + 5 }, 'xG'));
     const cross = s('line', { y1: 12, y2: hgt - 26, stroke: 'var(--soft)', visibility: 'hidden' });
@@ -188,21 +229,59 @@ export function goalsVsXg(games) {
   return fig;
 }
 
-// ---- Lines over games, named at the right-hand end ----
-export function trend({ series, label, tips }) {
-  const n = series[0].v.length, top = Math.max(1, ...series.flatMap((q) => q.v)) * 1.12;
+// ---- Lines over games or seasons, named at the right-hand end ----
+function rangeTicks(lo, hi, n = 3) {
+  const span = hi - lo || 1, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw);
+  const start = Math.ceil((lo - 1e-9) / step) * step;
+  const out = [];
+  for (let v = start; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+// Move labels apart until none overlap, keeping their order and staying on the chart.
+function spread(ends, gap, top, bottom) {
+  for (let pass = 0; pass < 60; pass++) {
+    for (let i = 1; i < ends.length; i++) {
+      const short = gap - (ends[i].y - ends[i - 1].y);
+      if (short > 0) { ends[i - 1].y -= short / 2; ends[i].y += short / 2; }
+    }
+    if (ends[0].y < top) ends[0].y = top;
+    if (ends[ends.length - 1].y > bottom) ends[ends.length - 1].y = bottom;
+  }
+  return ends;
+}
+// least: the smallest top for the scale, so a quiet line is not blown up.
+export function trend({ series, label, tips, xLabels, tight = false, refLine, refLabel, dots = false, formatTick, least = 1 }) {
+  const n = series[0].v.length;
+  const vals = series.flatMap((q) => q.v).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+  const minV = vals.length ? Math.min(...vals) : 0, maxV = vals.length ? Math.max(...vals) : 1;
+  const pad = Math.max((maxV - minV) * 0.12, tight ? 0.02 : 0.1);
+  let lo = tight ? minV - pad : Math.min(0, minV - pad);
+  let hi = tight ? maxV + pad : Math.max(least, maxV * 1.12);
+  if (refLine !== undefined) { lo = Math.min(lo, refLine - pad * 0.5); hi = Math.max(hi, refLine + pad * 0.5); }
+  const room = Math.max(74, 12 + 8 * Math.max(...series.map((q) => q.name.length)));
   return chart((w) => {
-    const hgt = 200, r = w - 68, px = scale(0, Math.max(1, n - 1), 28, r), py = scale(0, top, hgt - 26, 10);
-    const ends = series.map((q) => ({ q, y: py(q.v[n - 1]) })).sort((a, b) => a.y - b.y);
-    if (ends[1] && ends[1].y - ends[0].y < 17) { const m = (ends[0].y + ends[1].y) / 2; ends[0].y = m - 9; ends[1].y = m + 9; }
+    const hgt = 200, left = formatTick ? 42 : 34, r = w - room, px = scale(0, Math.max(1, n - 1), left, r), py = scale(lo, hi, hgt - 26, 10);
+    const ends = spread(series.map((q) => ({ q, y: py(q.v[n - 1] ?? lo) })).sort((a, b) => a.y - b.y), 16, 10, hgt - 24);
+    const ticks = lo < 0 || tight ? rangeTicks(lo, hi, 3) : niceTicks(hi, 3);
     const cross = s('line', { y1: 10, y2: hgt - 26, stroke: 'var(--soft)', visibility: 'hidden' });
+    const xMarks = xLabels
+      ? xLabels.map((t, i) => s('text', { x: px(i), y: hgt - 4, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle' }, t))
+      : [s('text', { x: left, y: hgt - 4 }, 'Game 1'), n > 1 ? s('text', { x: r, y: hgt - 4, 'text-anchor': 'end' }, 'Game ' + n) : null];
     const svg = s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}` },
-      niceTicks(top, 3).map((t) => [s('line', { x1: 28, x2: r, y1: py(t), y2: py(t), stroke: 'var(--faint)' }), s('text', { x: 21, y: py(t) + 4, 'text-anchor': 'end' }, t)]),
-      s('text', { x: 28, y: hgt - 4 }, 'Game 1'), n > 2 ? s('text', { x: r, y: hgt - 4, 'text-anchor': 'end' }, 'Game ' + n) : null,
-      series.map((q) => s('path', { d: q.v.map((v, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1)).join(''), fill: 'none', style: 'stroke:' + q.color, 'stroke-width': 2.5, 'stroke-dasharray': q.dash, 'stroke-linejoin': 'round' })),
+      ticks.map((t) => [s('line', { x1: left, x2: r, y1: py(t), y2: py(t), stroke: 'var(--faint)' }), s('text', { x: left - 6, y: py(t) + 4, 'text-anchor': 'end' }, formatTick ? formatTick(t) : t)]),
+      refLine !== undefined ? [
+        s('line', { x1: left, x2: r, y1: py(refLine), y2: py(refLine), stroke: 'var(--control)', 'stroke-dasharray': '4 4', 'stroke-width': 1.2 })
+      ] : null,
+      xMarks,
+      series.map((q) => [
+        s('path', { d: q.v.map((v, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1)).join(''), fill: 'none', style: 'stroke:' + q.color, 'stroke-width': 2.5, 'stroke-dasharray': q.dash, 'stroke-linejoin': 'round' }),
+        dots || n === 1 ? q.v.map((v, i) => s('circle', { cx: px(i), cy: py(v), r: 3.5, style: 'fill:' + q.color })) : null
+      ]),
+      refLine !== undefined && refLabel ? s('text', { class: 'halo', x: r - 2, y: py(refLine) - 4, 'text-anchor': 'end', 'font-size': 12 }, refLabel) : null,
       ends.map((e) => s('text', { class: 'strong', x: r + 7, y: e.y + 5 }, e.q.name)), cross);
     svg.addEventListener('pointermove', (e) => {
-      const i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - svg.getBoundingClientRect().left - 28) / ((r - 28) / Math.max(1, n - 1)))));
+      const i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - svg.getBoundingClientRect().left - left) / ((r - left) / Math.max(1, n - 1)))));
       cross.setAttribute('x1', px(i)); cross.setAttribute('x2', px(i)); cross.setAttribute('visibility', 'visible');
       showTip(e.clientX, e.clientY, ...tips(i));
     });

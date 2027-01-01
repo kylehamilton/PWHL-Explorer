@@ -11,23 +11,27 @@ elo_weight <- function(margin) 0.8048 + 0.6686 * log(pmax(abs(margin), 1))
 # Overtime wins count as 0.6 of a win.
 elo_score <- function(home, late) if_else(home, if_else(late, 0.6, 1), if_else(late, 0.4, 0))
 
-# Go through the games in order. Returns the odds before each game and the
-# ratings at the end.
+# Go through the games in order. Returns the odds before each game, the
+# ratings at the end, and per-season rating histories.
 run_elo <- function(margins, K, carry, until = max(margins$season)) {
   margins <- arrange(margins, date, game_id)
   rating <- setNames(rep(1500, nrow(teams)), teams$team_id)
   seasons <- sort(unique(c(margins$season, until)))
   out <- list()
+  starts <- list()
   for (s in seasons) {
     past <- filter(margins, season < s)
-    # Home ice, measured on earlier seasons and pulled toward even.
-    p <- if (nrow(past)) (sum(past$home_win) + 10) / (nrow(past) + 20) else 0.55
+    past_reg <- if ("game_type" %in% names(past)) filter(past, game_type == "regular") else past
+    if (!nrow(past_reg)) past_reg <- past
+    # Home ice and overtime rate come from regular-season games only.
+    p <- if (nrow(past_reg)) (sum(past_reg$home_win) + 10) / (nrow(past_reg) + 20) else 0.55
     edge <- 400 * log10(p / (1 - p))
-    late_share <- if (nrow(past)) mean(past$decided != "regulation") else 0.25
-    weight <- if (nrow(past)) mean(elo_weight(past$goal_margin)) else 1
+    late_share <- if (nrow(past_reg)) mean(past_reg$decided != "regulation") else 0.25
+    weight <- if (nrow(past_reg)) mean(elo_weight(past_reg$goal_margin)) else 1
     rating <- 1500 + carry * (rating - 1500)
+    starts[[as.character(s)]] <- rating
     now <- filter(margins, season == s)
-    home_odds <- gap <- numeric(nrow(now))
+    home_odds <- gap <- home_after <- away_after <- numeric(nrow(now))
     for (i in seq_len(nrow(now))) {
       h <- as.character(now$home_id[i])
       a <- as.character(now$away_id[i])
@@ -37,10 +41,13 @@ run_elo <- function(margins, K, carry, until = max(margins$season)) {
       change <- K * elo_weight(now$goal_margin[i]) * (elo_score(now$home_win[i], late) - home_odds[i])
       rating[h] <- rating[h] + change
       rating[a] <- rating[a] - change
+      home_after[i] <- rating[h]
+      away_after[i] <- rating[a]
     }
-    out[[as.character(s)]] <- mutate(now, home_win_actual = home_win, home_win = home_odds, gap = gap)
+    out[[as.character(s)]] <- mutate(now, home_win_actual = home_win, home_win = home_odds, gap = gap,
+                                     home_elo = home_after, away_elo = away_after)
   }
-  list(games = list_rbind(out), rating = rating, edge = edge, late_share = late_share, weight = weight, K = K)
+  list(games = list_rbind(out), rating = rating, starts = starts, edge = edge, late_share = late_share, weight = weight, K = K)
 }
 
 tune_elo <- function(margins, seasons) {
@@ -68,4 +75,24 @@ play_with_elo <- function(elo, n = settings$n_season_sims) {
     # Elo does not predict scores, so goal difference moves by one.
     list(home = home, late = late, margin = if_else(home, 1, -1))
   }
+}
+
+# Per-team Elo trajectory for one season (starting rating + after each game).
+elo_season_history <- function(elo, season) {
+  start <- elo$starts[[as.character(season)]]
+  if (is.null(start)) return(list())
+  g <- filter(elo$games, season == .env$season)
+  sides <- bind_rows(
+    transmute(g, team_id = home_id, date, game_id, elo = round(home_elo, 1)),
+    transmute(g, team_id = away_id, date, game_id, elo = round(away_elo, 1))
+  ) |>
+    arrange(date, game_id)
+  ids <- unique(sides$team_id)
+  set_names(map(ids, \(id) {
+    mine <- filter(sides, team_id == id)
+    bind_rows(
+      tibble(game = 0L, date = NA_character_, elo = round(unname(start[as.character(id)]), 1)),
+      transmute(mine, game = row_number(), date = as.character(date), elo)
+    )
+  }), as.character(ids))
 }

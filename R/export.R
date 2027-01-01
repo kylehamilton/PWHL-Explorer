@@ -47,7 +47,7 @@ combine <- function(a, b, ending) {
 }
 same_shape <- function(x, y) {
   # Ignore columns that an earlier model added.
-  plain <- names(x)[!str_detect(names(x), "__xg\\d$")]
+  plain <- names(x)[!str_detect(names(x), "__[a-z0-9]+$")]
   if (is.null(names(x)) || !identical(plain, names(y))) return(length(x) == 0 && length(y) == 0)
   if (!is.data.frame(x)) return(TRUE)
   ids <- intersect(names(y), c("id", "player_id", "game_id", "similar_id", "danger", "col", "row", "t"))
@@ -56,10 +56,10 @@ same_shape <- function(x, y) {
 
 # Write one season. others holds the same data scored by the other xG models,
 # named by their endings.
-export_season <- function(d, others, season, out, extras = NULL) {
-  files <- season_files(d, season, extras)
+export_season <- function(d, others, season, out, extras = NULL, elo_history = NULL) {
+  files <- season_files(d, season, extras, elo_history)
   for (ending in names(others)) {
-    other <- season_files(others[[ending]], season, extras)
+    other <- season_files(others[[ending]], season, extras, elo_history)
     files <- imap(files, \(x, path) combine(x, other[[path]], ending))
   }
   iwalk(files, \(x, path) write_json(x, out, season, path))
@@ -74,7 +74,7 @@ nested_talent <- function(tbl) {
 
 # Everything the website shows for one season, as a list named by file.
 # extras is NULL for past seasons.
-season_files <- function(d, season, extras = NULL) {
+season_files <- function(d, season, extras = NULL, elo_history = NULL) {
   games <- skater_games(d)
   seasons_tbl <- skater_seasons(games)
   results <- team_results(d)
@@ -204,6 +204,11 @@ season_files <- function(d, season, extras = NULL) {
       left_join(extras$odds, by = "team_id") |>
       left_join(extras$strength |> nest(strength = -team_id) |> mutate(strength = map(strength, as.list)), by = "team_id")
   }
+  elo_hist <- if (!is.null(elo_history)) elo_history else list()
+  if (length(elo_hist)) {
+    table <- table |>
+      mutate(elo_history = map(team_id, \(id) elo_hist[[as.character(id)]]))
+  }
   files[["teams.json"]] <- rename(table, id = team_id)
 
   season_results <- filter(results, season == .env$season)
@@ -218,7 +223,8 @@ season_files <- function(d, season, extras = NULL) {
           transmute(game_id, date, type = game_type, opponent = opponent_id, home, gf, ga, won, decided,
                     shots, shots_against, xg = round(xg, 2), xga = round(xga, 2)),
         shots_for = side(filter(mine, team_id == id)),
-        shots_against = side(filter(mine, team_id != id))
+        shots_against = side(filter(mine, team_id != id)),
+        elo_history = elo_hist[[as.character(id)]] %||% list()
       )
   }
 
@@ -236,7 +242,8 @@ season_files <- function(d, season, extras = NULL) {
   n_team_games <- 2 * n_distinct(reg_shots$game_id)
   grid <- reg_shots |>
     filter(!empty_net, x_att >= 25) |>
-    count(col = pmin(floor((x_att - 25) / 5), 14), row = pmin(floor((y_att + 42.5) / 5), 16)) |>
+    count(col = pmax(0L, pmin(as.integer(floor((x_att - 25) / 5)), 14L)),
+          row = pmax(0L, pmin(as.integer(floor((y_att + 42.5) / 5)), 16L))) |>
     mutate(per_game = n / n_team_games) |>
     select(-n)
   played <- filter(sched, final)

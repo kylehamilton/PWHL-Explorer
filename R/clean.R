@@ -36,10 +36,10 @@ clean_events <- function(raw, schedule) {
       team_id = as.integer(team_id),
       faceoff_home_win = home_win == "1",
       player_id = as.integer(player_id),
-      player = str_squish(paste(player_name_first, player_name_last)),
+      player = str_squish(paste(coalesce(player_name_first, ""), coalesce(player_name_last, ""))),
       player_two_id = as.integer(player_two_id),
-      player_two = str_squish(paste(player_two_name_first, player_two_name_last)),
-      player_three = str_squish(paste(player_three_name_first, player_three_name_last)),
+      player_two = str_squish(paste(coalesce(player_two_name_first, ""), coalesce(player_two_name_last, ""))),
+      player_three = str_squish(paste(coalesce(player_three_name_first, ""), coalesce(player_three_name_last, ""))),
       penalty = if_else(event == "penalty", event_type, NA),
       penalty_minutes = suppressWarnings(as.numeric(penalty_length)),
       goalie_id = as.integer(goalie_id),
@@ -109,17 +109,25 @@ clean_shots <- function(events) {
 
   events |>
     filter(event %in% c("shot", "blocked_shot", "faceoff", "hit"), !is.na(seconds)) |>
-    arrange(game_id, seconds, row) |>
+    left_join(goals, by = c("game_id", "player_id", "seconds"), multiple = "first") |>
+    mutate(
+      empty_net = if_else(event == "shot", coalesce(goal_empty_net, FALSE) | is.na(goalie_id), empty_net),
+      # About 2% of shots are recorded at the wrong end. They score as often as
+      # close-range shots do, so they are direction errors, not long bombs.
+      # Turn them around before measuring puck movement or side changes.
+      wrong_end = event == "shot" & !empty_net & x_att < -25,
+      across(c(x_att, y_att, x_home, y_home), \(v) if_else(wrong_end, -v, v))
+    ) |>
+    arrange(game_id, period, seconds, row) |>
     mutate(
       gap = seconds - lag(seconds),
       last_event = lag(event),
       last_team = lag(team_id),
       last_y = lag(y_home),
       moved = sqrt((x_home - lag(x_home))^2 + (y_home - last_y)^2),
-      .by = game_id
+      .by = c(game_id, period)
     ) |>
     filter(event == "shot", !is.na(x)) |>
-    left_join(goals, by = c("game_id", "player_id", "seconds"), multiple = "first") |>
     mutate(
       rebound = coalesce(last_event == "shot" & last_team == team_id & gap <= 3, FALSE),
       quick = coalesce(gap <= 4, FALSE) & !rebound,
@@ -127,12 +135,8 @@ clean_shots <- function(events) {
       # clock is in whole seconds.
       puck_speed = coalesce(pmin(moved / pmax(gap, 1), 60), 0),
       side_change = coalesce(rebound & sign(y_home) * sign(last_y) == -1, FALSE),
-      empty_net = coalesce(goal_empty_net, FALSE) | is.na(goalie_id),
-      # About 2% of shots are recorded at the wrong end. They score as often as
-      # close-range shots do, so they are direction errors, not long bombs.
-      # Turn them around. Empty-net shots really can come from a team's own end.
-      wrong_end = !empty_net & x_att < -25,
-      across(c(x_att, y_att, x_home, y_home), \(v) if_else(wrong_end, -v, v))
+      behind_net = x_att > 89,
+      outside_zone = x_att < 25
     ) |>
     select(-goal_empty_net, -last_y, -moved) |>
     left_join(lead, by = "row")

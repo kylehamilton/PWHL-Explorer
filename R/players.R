@@ -62,7 +62,8 @@ similar_players <- function(seasons_tbl, n = 3) {
       }) |>
         list_rbind()
     }) |>
-    list_rbind()
+    # In the first weeks nobody has enough ice time, so keep the columns anyway.
+    list_rbind(ptype = tibble(player_id = integer(), similar_id = integer(), match = numeric()))
 }
 
 goalie_seasons <- function(d) {

@@ -53,7 +53,8 @@ export function useTheme(t) {
     if (apart(v.main, v.goal) < 18) v.main = '#B9AFCB'; // two lines on one chart must differ
     Object.assign(v, { line: v.goal, saved: '#5E5672', 'saved-line': '#A89FBC', solid: vivid([c.main, c.goal, c.pop], 6), 'on-solid': '#17111F', link: vivid([c.main, c.goal, c.pop], 6) });
   } else {
-    Object.assign(v, { goal: readable(c.goal), main: readable(c.main), bar: readable(c.main), line: c.line, saved: c.saved, 'saved-line': c.dark, solid: c.dark, 'on-solid': '#FFFFFF', link: readable(c.main, 5.5) });
+    const saved = contrast(c.saved, SURFACE.light) < 1.25 ? '#C7D3E3' : c.saved;
+    Object.assign(v, { goal: readable(c.goal), main: readable(c.main), bar: readable(c.main), line: c.line, saved, 'saved-line': c.dark, solid: c.dark, 'on-solid': '#FFFFFF', link: readable(c.main, 5.5) });
   }
   for (const [k, x] of Object.entries(v)) document.documentElement.style.setProperty('--' + k, x);
   const stripe = [...new Set([c.pop, c.saved, c.main, c.goal])].filter((x) => x !== c.dark);

@@ -1,6 +1,6 @@
 // Game replay: the list of games, and a play-by-play replay of each one.
-import { h, s, fmt, card, select, day, showTip, hideTip, table, plural } from '../ui.js';
-import { app, inSeason, team, to, isCurrent, seasonLabel } from '../data.js';
+import { h, s, fmt, card, select, choices, day, showTip, hideTip, table, plural } from '../ui.js';
+import { app, inSeason, team, to, seasonLabel } from '../data.js';
 import { teamList, badge, distinctColors } from '../theme.js';
 import { chart, niceTicks, shotName } from '../charts.js';
 
@@ -70,6 +70,55 @@ function fullRink(marks) {
       [-22, 22].map((y) => s('circle', { cx: k * 69, cy: y, r: 15, fill: 'none', stroke: 'var(--rink-soft)', 'stroke-width': 0.35 }))]), marks);
 }
 
+const periodLabel = (p) => (p <= 3 ? ['1st', '2nd', '3rd'][p - 1] : p === 4 ? 'OT' : `OT${p - 3}`);
+const eventTime = (e, fallback) => (e.period && e.clock ? `${periodLabel(e.period)} ${e.clock}` : fallback);
+
+function buildBox(list, g) {
+  const skaters = new Map();
+  const teamTotals = new Map([g.away, g.home].map((id) => [id, { id, goals: 0, shots: 0, xg: 0, en_goals: 0, hits: 0, blocks: 0, fo: 0, pim: 0 }]));
+  const getSkater = (name, teamId, id = null) => {
+    const key = `${teamId}:${name}`;
+    let r = skaters.get(key);
+    if (!r) { r = { id, name, team: teamId, goals: 0, assists: 0, points: 0, shots: 0, xg: 0, hits: 0, blocks: 0, pim: 0 }; skaters.set(key, r); }
+    if (id && !r.id) r.id = id;
+    return r;
+  };
+  for (const e of list) {
+    const tt = teamTotals.get(e.team);
+    const other = e.team === g.home ? g.away : g.home;
+    if (e.event === 'goal') {
+      if (tt) { tt.goals++; tt.shots++; if (e.xg) tt.xg += e.xg; if (e.empty_net) tt.en_goals++; }
+      if (e.player) { const p = getSkater(e.player, e.team, e.player_id); p.goals++; p.points++; p.shots++; if (e.xg) p.xg += e.xg; }
+      if (e.player_two) { const a1 = getSkater(e.player_two, e.team); a1.assists++; a1.points++; }
+      if (e.player_three) { const a2 = getSkater(e.player_three, e.team); a2.assists++; a2.points++; }
+    } else if (e.event === 'shot') {
+      if (tt) { tt.shots++; if (e.xg) tt.xg += e.xg; }
+      if (e.player) { const p = getSkater(e.player, e.team, e.player_id); p.shots++; if (e.xg) p.xg += e.xg; }
+    } else if (e.event === 'hit') {
+      if (tt) tt.hits++;
+      if (e.player) getSkater(e.player, e.team, e.player_id).hits++;
+    } else if (e.event === 'blocked_shot') {
+      const opp = teamTotals.get(other);
+      if (opp) opp.blocks++;
+      if (e.player_two) getSkater(e.player_two, other).blocks++;
+    } else if (e.event === 'faceoff') {
+      if (tt) tt.fo++;
+    } else if (e.event === 'penalty') {
+      const mins = e.minutes || 0;
+      if (tt) tt.pim += mins;
+      if (e.player) getSkater(e.player, e.team, e.player_id).pim += mins;
+    }
+  }
+  const summary = [g.away, g.home].map((id) => {
+    const mine = teamTotals.get(id), opp = teamTotals.get(id === g.home ? g.away : g.home);
+    const sa = opp.shots - list.filter((e) => e.team !== id && (e.event === 'shot' || e.event === 'goal') && e.empty_net).length;
+    const ga = opp.goals - opp.en_goals;
+    const sv = Math.max(0, sa - ga);
+    return { ...mine, sa, sv, ga, sv_pct: sa > 0 ? sv / sa : null, xga: opp.xg, gsax: opp.xg - ga };
+  });
+  return { skaters: [...skaters.values()], summary };
+}
+
 export async function renderOne({ ids: [id] }) {
   const g = (await inSeason('games.json')).find((x) => x.id === id);
   if (!g || !g.final) return { title: 'Game', view: [h('h1', null, 'No replay for this game'), h('p', { class: 'lead' }, g ? 'It has not been played yet.' : `It is not in ${seasonLabel(app.season)}.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: to('games') }, 'See all games'))] };
@@ -86,8 +135,39 @@ export async function renderOne({ ids: [id] }) {
     return [p < 3 ? ['1st', '2nd', '3rd'][p] : p === 3 ? 'OT' : `OT${p - 2}`, fmt.clock(Math.max(0, left) / 60)];
   };
 
-  const state = { t: end, on: Object.fromEntries(KINDS.map(([k, , on]) => [k, on])), recent: false, playing: false, speed: 60 };
+  // Period start marks (supports multi-OT playoff games).
+  const periods = [[0, '1st'], [1200, '2nd'], [2400, '3rd']];
+  if (end > 3600) {
+    periods.push([3600, 'OT']);
+    if (g.type === 'playoffs') {
+      for (let t = 4800, n = 2; t < end; t += 1200, n++) periods.push([t, `OT${n}`]);
+    }
+  }
+
+  // Distinct players in this game for the player filter.
+  const roster = new Map();
+  for (const e of events) {
+    const add = (name, teamId) => { if (name && !roster.has(`${teamId}:${name}`)) roster.set(`${teamId}:${name}`, { name, team: teamId }); };
+    if (e.event === 'faceoff') {
+      add(e.player, g.home);
+      add(e.player_two, g.away);
+    } else if (e.event === 'blocked_shot') {
+      add(e.player, e.team);
+      add(e.player_two, e.team === g.home ? g.away : g.home);
+    } else {
+      add(e.player, e.team);
+      if (e.event === 'goal') { add(e.player_two, e.team); add(e.player_three, e.team); }
+    }
+  }
+  const allPlayers = [...roster.values()].sort((a, b) => a.name.localeCompare(b.name));
+
+  const state = { t: end, on: Object.fromEntries(KINDS.map(([k, , on]) => [k, on])), recent: false, playing: false, speed: 60, team: '', player: '', boxTeam: g.away };
   const until = (t) => events.filter((e) => e.t <= t);
+  const matchesFilter = (e) => {
+    if (state.team && e.team !== +state.team) return false;
+    if (state.player && e.player !== state.player && e.player_two !== state.player && e.player_three !== state.player) return false;
+    return true;
+  };
   const total = (list, side, kind) => list.filter((e) => e.team === side && (kind === 'shots' ? e.event === 'shot' || e.event === 'goal' : e.event === kind)).length;
   const xgSum = (list, side) => list.reduce((a, e) => a + (e.team === side && e.xg ? e.xg : 0), 0);
 
@@ -98,7 +178,7 @@ export async function renderOne({ ids: [id] }) {
   // Rink
   const rinkBox = h('div');
   const drawRink = () => {
-    const list = until(state.t).filter((e) => state.on[e.event] && e.x !== null && (!state.recent || e.t > state.t - 300));
+    const list = until(state.t).filter((e) => state.on[e.event] && e.x !== null && (!state.recent || e.t > state.t - 300) && matchesFilter(e));
     const order = { faceoff: 0, hit: 1, blocked_shot: 2, shot: 3, goal: 4 };
     const marks = [...list].sort((a, b) => order[a.event] - order[b.event]).map((e) => {
       const c = color(e.team), x = e.x, y = -e.y, r = 1.4 + Math.min(e.xg ?? 0.1, 0.6) * 4.5;
@@ -108,7 +188,7 @@ export async function renderOne({ ids: [id] }) {
       else if (e.event === 'blocked_shot') m = s('path', { d: `M${x - 1.6} ${y - 1.6}L${x + 1.6} ${y + 1.6}M${x + 1.6} ${y - 1.6}L${x - 1.6} ${y + 1.6}`, stroke: c, 'stroke-width': 0.8, fill: 'none' });
       else if (e.event === 'hit') m = s('path', { d: `M${x} ${y - 2.1}L${x + 2} ${y + 1.6}H${x - 2}Z`, fill: 'var(--rink)', stroke: c, 'stroke-width': 0.6 });
       else m = s('rect', { x: x - 1.4, y: y - 1.4, width: 2.8, height: 2.8, fill: 'var(--rink)', stroke: c, 'stroke-width': 0.6 });
-      m.addEventListener('pointermove', (ev) => showTip(ev.clientX, ev.clientY, tell(e, g), [clock(e.t).join(' ')]));
+      m.addEventListener('pointermove', (ev) => showTip(ev.clientX, ev.clientY, tell(e, g), [eventTime(e, clock(e.t).join(' '))]));
       m.addEventListener('pointerleave', hideTip);
       return m;
     });
@@ -129,13 +209,14 @@ export async function renderOne({ ids: [id] }) {
     const cursor = s('line', { y1: 10, y2: hgt - 26, stroke: 'var(--ink)', 'stroke-width': 1.5 });
     moveLine = () => { cursor.setAttribute('x1', px(state.t)); cursor.setAttribute('x2', px(state.t)); };
     moveLine();
+    const visiblePeriods = periods.filter(([t]) => t < end - 60);
     const svg = s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}`, style: 'cursor:pointer;touch-action:pan-y' },
       niceTicks(top, 3).map((v) => [s('line', { x1: L, x2: R, y1: py(v), y2: py(v), stroke: 'var(--faint)' }), s('text', { x: L - 6, y: py(v) + 4, 'text-anchor': 'end' }, v)]),
-      [0, 1200, 2400, 3600].filter((t) => t < end - 60).map((t, i) => s('text', { x: px(t) + 3, y: hgt - 6 }, ['1st', '2nd', '3rd', 'OT'][i])),
-      [1200, 2400, 3600].filter((t) => t < end - 60).map((t) => s('line', { x1: px(t), x2: px(t), y1: 10, y2: hgt - 26, stroke: 'var(--rule)' })),
+      visiblePeriods.map(([t, label]) => s('text', { x: px(t) + 3, y: hgt - 6 }, label)),
+      visiblePeriods.filter(([t]) => t > 0).map(([t]) => s('line', { x1: px(t), x2: px(t), y1: 10, y2: hgt - 26, stroke: 'var(--rule)' })),
       s('path', { d: steps(g.away), fill: 'none', stroke: cAway, 'stroke-width': 2.5, 'stroke-dasharray': '7 3' }), s('path', { d: steps(g.home), fill: 'none', stroke: cHome, 'stroke-width': 2.5 }),
       events.filter((e) => e.event === 'goal').map((e) => s('circle', { cx: px(e.t), cy: py(at(e.team, e.t)), r: 5, fill: color(e.team), stroke: 'var(--dot-ring)', 'stroke-width': 1.5 })), cursor);
-    svg.addEventListener('click', (e) => seek(((e.clientX - svg.getBoundingClientRect().left - L) / (R - L)) * end));
+    svg.addEventListener('click', (e) => { pause(); seek(((e.clientX - svg.getBoundingClientRect().left - L) / (R - L)) * end); });
     return svg;
   }, `Running expected goals. Final: ${away.city} ${fmt.d1(xgSum(events, g.away))}, ${home.city} ${fmt.d1(xgSum(events, g.home))}.`);
 
@@ -150,7 +231,9 @@ export async function renderOne({ ids: [id] }) {
     state.playing = true; playText.textContent = 'Pause'; before = performance.now();
     const tick = (now) => {
       if (!state.playing || !play.isConnected) return;
-      seek(state.t + ((now - before) / 1000) * state.speed); before = now;
+      const dt = Math.min(now - before, 100);
+      before = now;
+      seek(state.t + (dt / 1000) * state.speed);
       if (state.t >= end) pause(); else timer = requestAnimationFrame(tick);
     };
     timer = requestAnimationFrame(tick);
@@ -158,13 +241,61 @@ export async function renderOne({ ids: [id] }) {
   const goals = events.filter((e) => e.event === 'goal');
   const jump = (d) => { pause(); const next = d > 0 ? goals.find((e) => e.t > state.t) : [...goals].reverse().find((e) => e.t < state.t); seek(next ? next.t : d > 0 ? end : 0); };
 
+  // Keyboard shortcuts: Space (play/pause), Left/Right (prev/next goal, Shift for +/- 60s).
+  const onKey = (e) => {
+    if (document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (e.code === 'Space' && tag !== 'BUTTON' && tag !== 'A') { e.preventDefault(); if (state.playing) pause(); else go(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); if (e.shiftKey) { pause(); seek(state.t - 60); } else jump(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); if (e.shiftKey) { pause(); seek(state.t + 60); } else jump(1); }
+  };
+  addEventListener('keydown', onKey);
+
   // Event list
   const feed = h('ol', { class: 'feed', tabindex: 0, 'aria-label': 'Events, newest first' });
-  const inFeed = (e) => e.event === 'penalty' || state.on[e.event];
+  const inFeed = (e) => (e.event === 'penalty' || state.on[e.event]) && matchesFilter(e);
   const drawFeed = () => {
     const list = until(state.t).filter(inFeed).slice(-60).reverse();
     feed.replaceChildren(...(list.length ? list.map((e) => h('li', null, h('button', { type: 'button', onclick: () => { pause(); seek(e.t); } },
-      h('span', { class: 'num soft' }, clock(Math.min(e.t, end - 0.01)).join(' ')), badge(team(e.team)), h('span', { class: e.event === 'goal' ? 'goal' : null }, tell(e, g))))) : [h('li', { class: 'soft', style: 'padding:10px 6px' }, 'Nothing yet.')]));
+      h('span', { class: 'num soft' }, eventTime(e, clock(Math.min(e.t, end - 0.01)).join(' '))), badge(team(e.team)), h('span', { class: e.event === 'goal' ? 'goal' : null }, tell(e, g))))) : [h('li', { class: 'soft', style: 'padding:10px 6px' }, 'Nothing matches.')]));
+  };
+
+  // Box score (updates as the game plays)
+  const boxWrap = h('div', { class: 'stack', style: 'gap:14px' });
+  const boxNote = h('p', { class: 'soft small' });
+  const boxSort = {};
+  const drawBox = () => {
+    // Keep the visitor's sort, keyboard focus and sideways scroll while the game plays.
+    const focused = boxWrap.contains(document.activeElement) ? document.activeElement.dataset.k : null;
+    const across = [...boxWrap.querySelectorAll('.scroll')].map((x) => x.scrollLeft);
+    const list = until(state.t);
+    const { skaters, summary } = buildBox(list, g);
+    const over = state.t >= end;
+    boxNote.textContent = over ? 'Full-game totals from play-by-play events.' : `Totals through ${clock(state.t).join(' ')}.`;
+    const teamCols = [
+      { key: 'id', label: 'Team', name: true, cell: (r) => h('span', { class: 'who' }, badge(team(r.id)), team(r.id).city) },
+      { key: 'goals', label: 'G', long: 'Goals (excluding shootout)' }, { key: 'shots', label: 'Shots', long: 'Shots on goal' },
+      ...(app.analyst ? [{ key: 'xg', label: 'xG', long: 'Expected goals', fmt: fmt.d2 }] : []),
+      { key: 'sv', label: 'Saves', long: 'Goaltender saves' }, { key: 'sv_pct', label: 'SV%', long: 'Team save percentage', fmt: fmt.sv },
+      ...(app.analyst ? [{ key: 'gsax', label: 'GSAx', long: 'Goals saved above expected', fmt: fmt.sign }] : []),
+      { key: 'blocks', label: 'Blk', long: 'Blocked shots' }, { key: 'hits', label: 'Hits' }, { key: 'fo', label: 'FO W', long: 'Faceoffs won' }, { key: 'pim', label: 'PIM', long: 'Penalty minutes' }
+    ];
+    const sideRows = skaters.filter((s_) => !state.boxTeam || s_.team === state.boxTeam);
+    const skaterCols = [
+      { key: 'name', label: 'Skater', name: true, cell: (r) => (r.id ? h('a', { href: to('player', r.id) }, r.name) : r.name) },
+      ...(!state.boxTeam ? [{ key: 'team', label: 'Team', left: true, get: (r) => team(r.team).abbr }] : []),
+      { key: 'goals', label: 'G', long: 'Goals' }, { key: 'assists', label: 'A', long: 'Assists' }, { key: 'points', label: 'P', long: 'Points' },
+      { key: 'shots', label: 'Shots', long: 'Shots on goal' },
+      ...(app.analyst ? [{ key: 'xg', label: 'xG', long: 'Expected goals', fmt: fmt.d2 }] : []),
+      { key: 'hits', label: 'Hits' }, { key: 'blocks', label: 'Blk', long: 'Blocked shots' }, { key: 'pim', label: 'PIM', long: 'Penalty minutes' }
+    ];
+    boxWrap.replaceChildren(
+      table({ rows: summary, cols: teamCols, caption: 'Team & goaltending summary' }),
+      sideRows.length ? table({ rows: sideRows, cols: skaterCols, sort: 'points', caption: 'Skaters', memory: boxSort }) : h('p', { class: 'soft' }, 'No skater events yet.')
+    );
+    boxWrap.querySelectorAll('.scroll').forEach((x, i) => { x.scrollLeft = across[i] || 0; });
+    if (focused) boxWrap.querySelector(`[data-k="${focused}"]`)?.focus({ preventScroll: true });
   };
 
   let shownCount = -1;
@@ -181,22 +312,49 @@ export async function renderOne({ ids: [id] }) {
     leftNote.textContent = line(g.away); rightNote.textContent = line(g.home);
     moveLine();
     // Redraw the rink only when something new happened, so playback stays smooth.
-    if (list.length !== shownCount || state.recent) { shownCount = list.length; drawRink(); drawFeed(); }
+    if (list.length !== shownCount || state.recent) { shownCount = list.length; drawRink(); drawFeed(); drawBox(); }
   }
   const redraw = () => { shownCount = -1; seek(state.t); };
+
+  // Dynamic player filter (updates when Team filter changes)
+  const playerSel = h('select', { onchange: (e) => { state.player = e.target.value; redraw(); } });
+  const fillPlayers = () => {
+    const allowed = allPlayers.filter((p) => !state.team || p.team === +state.team);
+    if (state.player && !allowed.some((p) => p.name === state.player)) state.player = '';
+    playerSel.replaceChildren(
+      h('option', { value: '' }, 'All players'),
+      ...allowed.map((p) => h('option', { value: p.name, selected: p.name === state.player }, `${p.name} (${team(p.team).abbr})`))
+    );
+  };
+  fillPlayers();
   seek(end);
 
   const key = (c, name, dash) => h('li', null, h('span', { class: dash ? 'dash' : 'solid-line', style: `border-color:${c}` }), name);
   const toggles = h('div', { class: 'btns', role: 'group', 'aria-label': 'Show on the rink' }, KINDS.map(([k, label]) => h('button', { type: 'button', class: 'btn', 'aria-pressed': String(state.on[k]), onclick: (e) => { state.on[k] = !state.on[k]; e.currentTarget.setAttribute('aria-pressed', String(state.on[k])); redraw(); } }, label)));
+  const periodBtns = h('div', { class: 'btns', role: 'group', 'aria-label': 'Jump to period' },
+    periods.map(([t, label]) => h('button', { type: 'button', class: 'btn', onclick: () => { pause(); seek(t); } }, label)),
+    h('button', { type: 'button', class: 'btn', onclick: () => { pause(); seek(end); } }, 'End'));
+
   return {
-    title: `${away.city} at ${home.city}`, cleanup: pause,
+    title: `${away.city} at ${home.city}`,
+    cleanup: () => { pause(); removeEventListener('keydown', onKey); },
     view: [h('div', { class: 'titles' }, h('p', { class: 'soft' }, `${day(g.date, true)}. ${(g.venue || '').replace(' | ', ', ')}${g.type === 'playoffs' ? '. Playoffs' : ''}`), h('h1', null, `${away.city} at ${home.city}`)), board,
-      h('section', { class: 'card' }, h('div', { class: 'btns' }, play, h('button', { type: 'button', class: 'btn', onclick: () => jump(-1) }, 'Previous goal'), h('button', { type: 'button', class: 'btn', onclick: () => jump(1) }, 'Next goal'), h('button', { type: 'button', class: 'btn', onclick: () => { pause(); seek(end); } }, 'End')),
+      h('section', { class: 'card' },
+        h('div', { class: 'head' },
+          h('div', { class: 'btns' }, play, h('button', { type: 'button', class: 'btn', onclick: () => jump(-1) }, 'Previous goal'), h('button', { type: 'button', class: 'btn', onclick: () => jump(1) }, 'Next goal')),
+          periodBtns),
         slider, rinkBox,
-        h('ul', { class: 'key' }, h('li', null, h('span', { class: 'dot', style: `background:${cAway}` }), `${away.city} shoots left`), h('li', null, h('span', { class: 'dot', style: `background:${cHome}` }), `${home.city} shoots right`), h('li', null, 'Ringed dots are goals. Bigger means a better chance.')), toggles,
-        h('div', { class: 'controls' }, select('Speed', [[30, 'Half a minute per second'], [60, 'One minute per second'], [180, 'Three minutes per second']], 60, (v) => { state.speed = +v; }), select('Keep on the rink', [['all', 'Everything so far'], ['recent', 'Last five minutes']], 'all', (v) => { state.recent = v === 'recent'; redraw(); }))),
+        h('ul', { class: 'key' }, h('li', null, h('span', { class: 'dot', style: `background:${cAway}` }), `${away.city} shoots left`), h('li', null, h('span', { class: 'dot', style: `background:${cHome}` }), `${home.city} shoots right`), h('li', null, 'Ringed dots are goals. Bigger means a better chance.')),
+        toggles,
+        h('div', { class: 'controls' },
+          select('Team', [['', 'Both teams'], [g.away, away.name], [g.home, home.name]], '', (v) => { state.team = v; fillPlayers(); redraw(); }),
+          h('label', { class: 'field' }, 'Player', playerSel),
+          select('Speed', [[30, 'Half a minute per second'], [60, 'One minute per second'], [180, 'Three minutes per second']], 60, (v) => { state.speed = +v; }),
+          select('Keep on the rink', [['all', 'Everything so far'], ['recent', 'Last five minutes']], 'all', (v) => { state.recent = v === 'recent'; redraw(); })),
+        h('p', { class: 'soft small' }, 'Shortcuts: Space to play or pause, \u2190/\u2192 for goals, Shift+\u2190/\u2192 to scrub 1 minute.')),
       h('div', { class: 'grid two' }, card('Who had the better chances?', h('p', { class: 'soft' }, 'Expected goals add up as each team shoots. Dots are goals. Choose a spot to jump there.'), race, h('ul', { class: 'key' }, key(cAway, away.city, true), key(cHome, home.city))),
         card('What happened', feed)),
+      card('Box score', boxNote, choices('Show team', [[g.away, away.city], [g.home, home.city], [0, 'Both']], g.away, (v) => { state.boxTeam = v; drawBox(); }), boxWrap),
       h('div', null, h('a', { href: to('games') }, 'All games'))]
   };
 }

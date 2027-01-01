@@ -1,9 +1,9 @@
-// One player: summary, shot map, rankings, projection, and analyst detail.
-import { h, s, fmt, table, card, select, stats, day, csvButton, dataTable, plural } from '../ui.js';
+// One player: summary, shot map, rankings, projection, splits and analyst detail.
+import { h, s, fmt, table, card, select, choices, stats, day, csvButton, plural } from '../ui.js';
 import { app, inSeason, load, players, team, to, isCurrent, seasonLabel } from '../data.js';
 import { portrait, teamList } from '../theme.js';
 import { COLS, RANKED, FAN_RANKS, groupName, posName, playerLink, teamLink, percentLikely } from '../metrics.js';
-import { shotExplorer, goalsVsXg, range } from '../charts.js';
+import { shotExplorer, goalsVsXg, trend } from '../charts.js';
 import { modelChecks } from '../model-checks.js';
 import { picked } from '../models.js';
 
@@ -64,6 +64,80 @@ const finishing = (p) => card('Estimated finishing talent', h('p', null, h('b', 
   h('p', null, `80% credible interval: ${fmt.d1(100 * p.talent.low)}% to ${fmt.d1(100 * p.talent.high)}%. There is ${percentLikely(p.talent.above_average)} chance she finishes better than average.`),
   h('p', { class: 'soft small' }, `A Bayesian estimate from her ${plural(p.talent.shots, 'shot')} since 2023-24 (${plural(p.talent.goals, 'goal')}), after allowing for shot difficulty and the goalies she faced. ${p.talent.shots < 60 ? 'With so few shots, it is mostly the league average.' : ''}`));
 
+// Strength and home/away splits from this season's shots and game log.
+function splitsCard(more) {
+  const strengths = [['ev', 'Even strength'], ['pp', 'Power play'], ['sh', 'Short-handed']].map(([k, label]) => {
+    const list = more.shots.filter((x) => x.strength === k && !x.empty_net);
+    const goals = list.filter((x) => x.goal).length;
+    const xg = list.reduce((a, x) => a + (x.xg ?? 0), 0);
+    return { label, shots: list.length, goals, sh: list.length ? goals / list.length : null, xg, gax: goals - xg };
+  }).filter((r) => r.shots > 0);
+  const venues = [[true, 'Home'], [false, 'Away']].map(([isHome, label]) => {
+    const list = more.games.filter((g) => g.home === isHome);
+    const mins = list.reduce((a, g) => a + g.minutes, 0);
+    return {
+      label, gp: list.length, goals: list.reduce((a, g) => a + g.goals, 0),
+      assists: list.reduce((a, g) => a + g.assists, 0), points: list.reduce((a, g) => a + g.points, 0),
+      shots: list.reduce((a, g) => a + g.shots, 0), xg: list.reduce((a, g) => a + g.xg, 0),
+      toi: list.length ? mins / list.length : null
+    };
+  }).filter((r) => r.gp > 0);
+
+  const box = h('div');
+  const draw = (k) => {
+    if (k === 'strength') {
+      box.replaceChildren(strengths.length ? table({
+        rows: strengths, caption: 'Non-empty-net shots on goal',
+        cols: [
+          { key: 'label', label: 'Situation', name: true },
+          { key: 'shots', label: 'Shots' }, { key: 'goals', label: 'G', long: 'Goals' },
+          { key: 'sh', label: 'Sh%', long: 'Shooting percentage', fmt: fmt.pct },
+          ...(app.analyst ? [{ key: 'xg', label: 'xG', long: 'Expected goals', fmt: fmt.d2 }, { key: 'gax', label: 'G−xG', long: 'Goals above expected', fmt: fmt.sign }] : [])
+        ]
+      }) : h('p', { class: 'soft' }, 'No shots on goal yet.'));
+    } else {
+      box.replaceChildren(table({
+        rows: venues, caption: 'Regular season games',
+        cols: [
+          { key: 'label', label: 'Location', name: true },
+          { key: 'gp', label: 'GP' }, { key: 'goals', label: 'G' }, { key: 'assists', label: 'A' },
+          { key: 'points', label: 'P' }, { key: 'shots', label: 'Shots' },
+          ...(app.analyst ? [{ key: 'xg', label: 'xG', fmt: fmt.d1 }] : []),
+          { key: 'toi', label: 'Min/GP', fmt: fmt.d1 }
+        ]
+      }));
+    }
+  };
+  draw('strength');
+  return card('Splits', choices('Split by', [['strength', 'Strength'], ['venue', 'Home & away']], 'strength', draw), box);
+}
+
+// How she has scored from season to season. Rates, not totals, because the
+// current season is not finished.
+function careerCurve(seasons, name) {
+  if (seasons.length < 2) return null;
+  const rows = seasons.map((r) => ({
+    ...r, label: seasonLabel(r.season),
+    ppg: r.gp ? r.points / r.gp : 0,
+    gpg: r.gp ? r.goals / r.gp : 0,
+    p60: r.minutes ? (60 * r.points) / r.minutes : 0,
+    xg60: r.minutes ? (60 * r.xg) / r.minutes : 0
+  }));
+  const series = app.analyst
+    ? [{ name: 'Pts/60', color: 'var(--line)', v: rows.map((r) => r.p60) }, { name: 'xG/60', color: 'var(--main)', dash: '7 4', v: rows.map((r) => r.xg60) }]
+    : [{ name: 'Points', color: 'var(--line)', v: rows.map((r) => r.ppg) }, { name: 'Goals', color: 'var(--main)', dash: '7 4', v: rows.map((r) => r.gpg) }];
+  return [h('p', { class: 'soft small' }, app.analyst ? 'Points and expected goals per 60 minutes.' : 'Points and goals per game.'), trend({
+    series, dots: true, least: 0.2, xLabels: rows.map((r) => r.label),
+    label: `${name}'s season-by-season progression across ${rows.length} seasons.`,
+    tips: (i) => {
+      const r = rows[i];
+      return [`${r.label} (${team(r.team).abbr}, ${r.gp} GP)`,
+        app.analyst ? [`${fmt.d2(r.p60)} points/60 (${r.points} P)`, `${fmt.d2(r.xg60)} xG/60 (${fmt.d1(r.xg)} xG)`]
+          : [`${fmt.d2(r.ppg)} points a game (${r.points} in all)`, `${fmt.d2(r.gpg)} goals a game (${r.goals} in all)`]];
+    }
+  })];
+}
+
 export async function render({ ids: [id] }) {
   const list = await players();
   const p = list.byId.get(id);
@@ -71,7 +145,7 @@ export async function render({ ids: [id] }) {
   const pickPlayer = h('label', { class: 'field' }, 'Player', h('select', { onchange: (e) => { location.hash = to('player', e.target.value); } },
     p ? null : h('option', { selected: true }, 'Choose a player'),
     all.map((t) => h('optgroup', { label: t.name }, list.filter((x) => x.team === t.id).sort((a, b) => a.name.localeCompare(b.name)).map((x) => h('option', { value: x.id, selected: x.id === id }, x.name))))));
-  const pickTeam = select('Team', all.map((t) => [t.id, t.name]), p?.team, (v) => { location.hash = to('player', list.find((x) => x.team === +v).id); });
+  const pickTeam = select('Team', [...(p ? [] : [['', 'Choose a team']]), ...all.map((t) => [t.id, t.name])], p?.team ?? '', (v) => { if (v) location.hash = to('player', list.find((x) => x.team === +v).id); });
   const picker = h('div', { class: 'controls' }, pickTeam, pickPlayer, p ? h('a', { class: 'btn', href: to('compare', id) }, 'Compare her') : null);
 
   if (!p) {
@@ -107,11 +181,12 @@ export async function render({ ids: [id] }) {
         h('div', { class: 'stack' }, ranks(p), isCurrent() ? projection(p) : null)),
       app.analyst ? h('div', { class: 'grid two' },
         card('Goals against expected goals', h('p', { class: 'soft' }, 'Running total by game. A gap above the dashed line may not last.'), goalsVsXg(more.games),
-          p.empty_net_goals ? h('p', { class: 'soft small' }, `Includes ${plural(p.empty_net_goals, 'empty-net goal')}, which have no xG.`) : null),
-        h('div', { class: 'stack' }, p.projection && isCurrent() ? projectionTable(p) : null, p.talent ? finishing(p) : null)) : null,
+          p.empty_net_goals ? h('p', { class: 'soft small' }, `Includes ${plural(p.empty_net_goals, 'empty-net goal')}, which ${p.empty_net_goals === 1 ? 'has' : 'have'} no xG.`) : null),
+        h('div', { class: 'stack' }, p.projection?.points?.left && isCurrent() ? projectionTable(p) : null, p.talent ? finishing(p) : null)) : null,
+      splitsCard(more),
       card('Game log', table({ cols: logCols, rows: more.games, sort: 'date', limit: 8 }), h('div', null, csvButton(`${p.name.replace(/\W+/g, '-').toLowerCase()}-${app.season}`, logCols, more.games))),
       h('div', { class: 'grid two' },
-        card('Season by season', table({
+        card('Season by season', careerCurve(more.seasons, p.name), table({
           rows: [...more.seasons].reverse(), rowClass: (r) => (r.season === app.season ? 'on' : null), cols: [
             { key: 'season', label: 'Season', name: true, nowrap: true, cell: (r) => h('a', { href: `#player-${id}` + (r.season === app.meta.season ? '' : '-s' + r.season) }, seasonLabel(r.season)) },
             { key: 'team', label: 'Team', left: true, get: (r) => team(r.team).abbr }, COLS.gp, COLS.goals, COLS.assists, COLS.points, ...(app.analyst ? [COLS.xg] : [COLS.shots])]

@@ -94,7 +94,7 @@ message("Writing files")
 staging <- paste0(live, "_new")
 unlink(staging, recursive = TRUE)
 dir.create(staging, recursive = TRUE)
-export_season(d, others, season, staging, extras)
+export_season(d, others, season, staging, extras, elo_season_history(elo, season))
 
 # Past seasons do not change, so reuse them unless this is a full rebuild.
 for (s in setdiff(unique(d$events$season), season)) {
@@ -103,7 +103,7 @@ for (s in setdiff(unique(d$events$season), season)) {
     file.copy(done, staging, recursive = TRUE)
   } else {
     message("  rebuilding ", season_label(s))
-    export_season(d, others, s, staging)
+    export_season(d, others, s, staging, elo_history = elo_season_history(elo, s))
   }
 }
 export_meta(d, season, models, checks, staging)

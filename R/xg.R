@@ -14,6 +14,8 @@ xg_inputs <- function(shots) {
     shot_type = factor(if_else(shot_type %in% shot_types, shot_type, "Default"), shot_types),
     strength = factor(strength, c("ev", "pp", "sh")),
     from_center = abs(y_att),
+    behind_net = as.integer(x_att > 89),
+    outside_zone = as.integer(x_att < 25),
     across(c(rebound, quick, side_change), as.integer),
     goal = as.integer(is_goal)
   )
@@ -22,7 +24,8 @@ xg_inputs <- function(shots) {
 xg_matrix <- function(shots) {
   model.matrix(
     ~ log(distance + 1) + distance + angle + I(angle^2) + distance:angle +
-      shot_type + rebound + side_change + quick + puck_speed + strength,
+      behind_net + outside_zone + shot_type + shot_type:distance +
+      rebound + side_change + quick + puck_speed + strength,
     data = xg_inputs(shots)
   )
 }
@@ -31,7 +34,7 @@ fit_xg <- function(shots) {
   train <- filter(shots, !empty_net)
   set.seed(settings$seed)
   fit <- glmnet::cv.glmnet(
-    xg_matrix(train)[, -1], as.integer(train$is_goal),
+    xg_matrix(train)[, -1, drop = FALSE], as.integer(train$is_goal),
     family = "binomial", alpha = 0
   )
   beta <- as.matrix(coef(fit, s = "lambda.min"))
@@ -64,10 +67,10 @@ fit_xg_textbook <- function(shots) {
 boost_matrix <- function(shots) {
   x <- xg_inputs(shots)
   numbers <- x |>
-    transmute(distance, angle, from_center, x_att, rebound, side_change, quick, puck_speed,
+    transmute(distance, angle, from_center, x_att, behind_net, outside_zone, rebound, side_change, quick, puck_speed,
               gap = pmin(coalesce(gap, 60), 60), lead, home = as.integer(is_home)) |>
     as.matrix()
-  cbind(numbers, model.matrix(~ shot_type + strength, x)[, -1])
+  cbind(numbers, model.matrix(~ shot_type + strength, x)[, -1, drop = FALSE])
 }
 
 # Settings are picked by five-fold cross-validation from a random set.
@@ -106,12 +109,22 @@ add_xg <- function(shots, model) {
   mutate(shots, xg = if_else(empty_net, NA_real_, plogis(eta)))
 }
 
-# Scoring rises and falls from year to year. Scale xG so each season's total
-# is close to the goals scored on goalies. The 200 keeps early weeks steady.
+# Scoring rises and falls from year to year. Shift xG on the log-odds scale so
+# each season's total is close to the goals scored on goalies, while keeping
+# probabilities strictly between 0 and 1. The 200 keeps early weeks steady.
 balance_seasons <- function(shots) {
   mutate(
     shots,
-    xg = xg * (sum(is_goal & !empty_net) + 200) / (sum(xg, na.rm = TRUE) + 200),
+    xg = {
+      ok <- !is.na(xg)
+      if (!any(ok)) xg else {
+        raw_sum <- sum(xg[ok])
+        target <- raw_sum * (sum(is_goal & !empty_net) + 200) / (raw_sum + 200)
+        eta <- qlogis(pmin(pmax(xg[ok], 1e-6), 1 - 1e-6))
+        delta <- uniroot(\(d) sum(plogis(eta + d)) - target, c(-3, 3))$root
+        replace(xg, ok, plogis(eta + delta))
+      }
+    },
     .by = season
   )
 }
@@ -124,6 +137,7 @@ pr_auc <- function(y, p) {
 }
 
 score_predictions <- function(y, p) {
+  p <- pmin(pmax(p, 1e-15), 1 - 1e-15)
   r <- rank(p)
   n1 <- sum(y)
   n0 <- length(y) - n1

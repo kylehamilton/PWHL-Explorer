@@ -1,9 +1,8 @@
 // Goalies: the list, and one page each.
-import { h, fmt, table, card, stats, day, csvButton, tip, select } from '../ui.js';
+import { h, fmt, table, card, stats, day, csvButton, tip, select, choices, dataTable } from '../ui.js';
 import { app, inSeason, load, team, to, seasonLabel } from '../data.js';
-import { playerLink, teamLink } from '../metrics.js';
-import { shotExplorer, intervals } from '../charts.js';
-import { percentLikely } from '../metrics.js';
+import { teamLink, percentLikely } from '../metrics.js';
+import { shotExplorer, intervals, trend } from '../charts.js';
 import { badge, portrait } from '../theme.js';
 
 const LEVEL = { low: 'Low danger', medium: 'Medium danger', high: 'High danger' };
@@ -40,6 +39,53 @@ export async function render() {
   };
 }
 
+function goalieTrend(games, name) {
+  if (games.length < 2) return null;
+  let cum = 0;
+  const roll = games.map((g, i) => {
+    const w = games.slice(Math.max(0, i - 4), i + 1);
+    const sv = w.reduce((a, b) => a + b.saves, 0), sa = w.reduce((a, b) => a + b.shots_against, 0);
+    const xga = w.reduce((a, b) => a + (b.xg_against ?? 0), 0), ga = w.reduce((a, b) => a + b.goals_against, 0);
+    cum += (g.xg_against ?? 0) - g.goals_against;
+    return { i: i + 1, g, sv_pct: sa > 0 ? sv / sa : 0, roll_gsax: (xga - ga) / w.length, cum_gsax: cum };
+  });
+  const box = h('div', { class: 'stack', style: 'gap:10px' });
+  const draw = (k) => {
+    if (k === 'sv') {
+      box.replaceChildren(
+        trend({
+          series: [{ name: '5-game SV%', color: 'var(--bar)', v: roll.map((d) => d.sv_pct) }],
+          tight: true, refLine: 0.92, refLabel: '.920', formatTick: fmt.sv,
+          label: `${name}'s five-game rolling save percentage across ${roll.length} appearances.`,
+          tips: (i) => [`${day(roll[i].g.date)}, ${roll[i].g.home ? 'vs' : 'at'} ${team(roll[i].g.opponent).city}`,
+            [`5-game SV%: ${fmt.sv(roll[i].sv_pct)}`, `Game: ${roll[i].g.saves}/${roll[i].g.shots_against} saves`]]
+        }),
+        dataTable(null, [{ key: 'i', label: 'Start', name: true }, { key: 'sv_pct', label: '5-game SV%', fmt: fmt.sv }, { key: 'cum_gsax', label: 'Cumulative GSAx', fmt: fmt.sign }], roll)
+      );
+    } else {
+      box.replaceChildren(
+        trend({
+          series: [
+            { name: 'Total GSAx', color: 'var(--line)', v: roll.map((d) => d.cum_gsax) },
+            { name: '5-game/GP', color: 'var(--main)', dash: '7 4', v: roll.map((d) => d.roll_gsax) }
+          ],
+          tight: true, refLine: 0, refLabel: 'Average', formatTick: fmt.sign,
+          label: `${name}'s cumulative and five-game average goals saved above expected.`,
+          tips: (i) => [`${day(roll[i].g.date)}, ${roll[i].g.home ? 'vs' : 'at'} ${team(roll[i].g.opponent).city}`,
+            [`Total GSAx: ${fmt.sign(roll[i].cum_gsax)}`, `5-game average: ${fmt.sign(roll[i].roll_gsax)}/game`]]
+        }),
+        dataTable(null, [{ key: 'i', label: 'Start', name: true }, { key: 'cum_gsax', label: 'Total GSAx', fmt: fmt.sign }, { key: 'roll_gsax', label: '5-game/GP', fmt: fmt.sign }], roll)
+      );
+    }
+  };
+  const first = app.analyst ? 'gsax' : 'sv';
+  draw(first);
+  return card('Form by appearance',
+    h('p', { class: 'soft small' }, 'Rolling five-appearance average and season trend.'),
+    choices('Metric', [['gsax', 'Goals saved above xG'], ['sv', 'Save percentage']], first, draw),
+    box);
+}
+
 export async function renderOne({ ids: [id] }) {
   const [list, season] = await Promise.all([inSeason('goalies.json'), inSeason('season.json')]);
   const g = list.find((x) => x.id === id);
@@ -68,6 +114,7 @@ export async function renderOne({ ids: [id] }) {
         app.analyst && g.talent ? card('Estimated true save percentage', h('p', null, h('b', { style: 'font:700 40px/1 var(--head)' }, fmt.sv(g.talent.rate)), ` on the league\u2019s usual shots, against ${fmt.sv(g.talent.average)} for an average goalie.`),
           h('p', null, `80% credible interval: ${fmt.sv(g.talent.low)} to ${fmt.sv(g.talent.high)}. There is ${percentLikely(g.talent.above_average)} chance she is better than average.`),
           h('p', { class: 'soft small' }, `A Bayesian estimate from ${fmt.n(g.talent.shots)} shots since 2023-24, after allowing for shot difficulty, shooters and team defense.`)) : null,
+        goalieTrend(more.games, g.name),
         card('Game log', table({ cols, rows: more.games, sort: 'date', limit: 8 }), h('div', null, csvButton(`${g.name.replace(/\W+/g, '-').toLowerCase()}-${app.season}`, cols, more.games)))))]
   };
 }
