@@ -40,7 +40,8 @@ export async function render({ ids }) {
     row('Position', (p) => posName(p.pos), (v) => v, null), row('Games', (p) => p.gp, fmt.n, null), row('Goals', (p) => p.goals), row('Assists', (p) => p.assists), row('Points', (p) => p.points), row('Shots', (p) => p.shots),
     row('Minutes per game', (p) => p.minutes / p.gp, fmt.d1),
     ...(app.analyst ? [row('Expected goals', (p) => p.xg, fmt.d1), row('Goals above xG', (p) => p.goals_above_xg, fmt.sign), ...Object.entries(RANKED).map(([k, m]) => row(m.label, (p) => p[k], m.fmt, k !== 'penalty_minutes_60'))] : [row('Points per game', (p) => p.points / p.gp, fmt.d2)]),
-    ...(isCurrent() ? [row('Projected final points', (p) => (p.projection ? p.projection.points.now + p.projection.points.mid : null))] : [])
+    ...(isCurrent() ? [row('Projected final points', (p) => (p.projection ? p.projection.points.now + p.projection.points.mid : null)),
+      row('80% range', (p) => (p.projection ? `${p.projection.points.now + p.projection.points.low} to ${p.projection.points.now + p.projection.points.high}` : null), (v) => v ?? '–', null)] : [])
   ];
 
   // Nudge marks apart when two players sit on nearly the same spot.
@@ -49,7 +50,7 @@ export async function render({ ids }) {
   return {
     title: who.map((p) => p.name.split(' ').slice(-1)[0]).join(', ').replace(/, ([^,]*)$/, ' and $1'),
     view: [
-      h('div', { class: 'titles' }, h('h1', null, 'Compare'), h('p', { class: 'lead' }, 'Two or three players side by side.')), pickers,
+      h('div', { class: 'titles' }, h('h1', null, 'Compare'), h('p', { class: 'lead' }, 'Two or three players side by side. You can also ', h('a', { href: to('matchup') }, 'compare two teams'), '.')), pickers,
       h('div', { class: 'grid', style: `grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))` }, who.map((p, i) => h('section', { class: 'card' },
         h('h2', { class: 'who' }, mark(i, 18), p.name), h('p', { class: 'soft' }, `${team(p.team).name}, ${posName(p.pos).toLowerCase()}`),
         miniMap(files[i].shots, colors[i], `${p.name}: ${files[i].shots.length} shots and ${files[i].shots.filter((x) => x.goal).length} goals.`),

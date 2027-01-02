@@ -35,7 +35,7 @@ schedule_inputs <- function(schedule) {
     select(season, game_id, date, team_id, home, rest, travel, neutral)
 }
 
-# Expected points from the skaters who dressed, using earlier games only.
+# Expected points from the skaters who dressed for a game, at their rates before it.
 lineup_strength <- function(games, priors) {
   p <- filter(priors, stat == "points") |> select(pos_group, shape, mean_rate)
   games |>
@@ -60,8 +60,10 @@ game_table <- function(results, games, schedule, priors, rated) {
     mutate(played = as.integer(!is.na(gf)),
            across(c(gf, ga, xg, xga, pp_xg, pp_xga, shots, shots_against, faceoff_wins, faceoff_attempts),
                   \(v) coalesce(v, 0))) |>
-    # A future game uses the lineup from the team's latest one.
+    # Who will dress is not known when a forecast is made, so every game uses the
+    # lineup from the team's game before it, past games too.
     group_by(season, team_id) |>
+    mutate(lineup = lag(lineup)) |>
     fill(lineup) |>
     mutate(
       n = before(played),

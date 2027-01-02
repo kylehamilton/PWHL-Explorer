@@ -1,7 +1,7 @@
 // Offline Node tests. Exercise the same handlers as the site without a browser dependency.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { setImmediate as flush } from 'node:timers/promises';
 import { app, forget, players } from '../site/js/data.js';
 import { gameClock, startText, startTime } from '../site/js/ui.js';
@@ -54,6 +54,10 @@ const { startSearch } = await import('../site/js/search.js');
 const { byDay, dateLabels } = await import('../site/js/odds-history.js');
 const { videoParts, pickGoals, goalKey } = await import('../site/js/pages/goals.js');
 const { weekBefore } = await import('../site/js/follow.js');
+const { simulate } = await import('../site/js/simulate.js');
+const { luck, rolling } = await import('../site/js/form.js');
+const { winPoints } = await import('../site/js/win-line.js');
+const { contrast, distinctColors } = await import('../site/js/theme.js');
 
 test('380: charge the offender and identify the server', () => {
   const events = read('2027/games/380'), game = games.find((g) => g.id === 380);
@@ -337,4 +341,93 @@ test('magic numbers show only when a team is within reach', () => {
   const left = (n) => Array.from({ length: n }, () => rows.map((r) => ({ type: 'regular', home: r.id, away: r.id % 5 + 1 }))).flat();
   assert.equal(playoffStatus(rows, left(1)).get(5).near, true);
   assert.equal(playoffStatus(rows, left(10)).get(5).near, false);
+});
+
+test('any two teams get colors that can be told apart, and never a borrowed one', () => {
+  const list = [...app.teams.values()], spare = ['#1B57B8', '#C2480A', '#6B7A88', '#7A3FA0'];
+  for (const a of list) for (const b of list.filter((t) => t !== a)) {
+    const [x, y] = distinctColors([a, b]);
+    assert.notEqual(x.toLowerCase(), y.toLowerCase(), `${a.city} and ${b.city}`);
+    assert.ok(!spare.includes(x) && !spare.includes(y), `${a.city} and ${b.city} use a spare color`);
+    assert.ok(contrast(x, '#FFFFFF') >= 3 && contrast(y, '#FFFFFF') >= 3, `${a.city} and ${b.city} are too light`);
+  }
+});
+
+test('the browser simulation agrees with the odds worked out in R', () => {
+  const s = app.meta.season, rows = read(s + '/teams'), list = read(s + '/games'), outlook = read(s + '/outlook');
+  if (!list.some((g) => !g.final && g.type === 'regular')) return;
+  const odds = simulate(rows, list, outlook, { n: 6000, seed: 5 });
+  // Both are simulations, so allow for the error in each.
+  for (const r of rows) {
+    const mine = odds.get(r.id);
+    assert.ok(Math.abs(mine.playoffs - r.playoff_odds) < 0.035, `${r.id}: ${mine.playoffs} and ${r.playoff_odds}`);
+    assert.ok(Math.abs(mine.points - r.points_mean) < 0.7, `${r.id}: ${mine.points} and ${r.points_mean}`);
+  }
+  assert.ok(Math.abs([...odds.values()].reduce((a, o) => a + o.playoffs, 0) - 8) < 1e-9);
+  assert.deepEqual([...simulate(rows, list, outlook, { n: 200, seed: 5 })], [...simulate(rows, list, outlook, { n: 200, seed: 5 })]);
+  // Picking a team to win its next game cannot hurt its chances.
+  const next = list.find((g) => !g.final && g.type === 'regular');
+  const win = simulate(rows, list, outlook, { n: 3000, picks: new Map([[next.id, 'home']]) }), lose = simulate(rows, list, outlook, { n: 3000, picks: new Map([[next.id, 'away']]) });
+  assert.ok(win.get(next.home).playoffs >= lose.get(next.home).playoffs);
+  assert.ok(win.get(next.home).points > lose.get(next.home).points);
+});
+
+test('every finished game has a win probability line that ends at the result', () => {
+  const s = app.meta.season;
+  for (const g of read(s + '/games').filter((x) => x.final)) {
+    const pts = winPoints(read(`${s}/games/${g.id}`), g, 3600);
+    assert.ok(pts.length > 10, `game ${g.id}`);
+    assert.ok(pts.every((p) => p.wp >= 0 && p.wp <= 1));
+    assert.equal(pts.at(-1).wp, g.home_score > g.away_score ? 1 : 0, `game ${g.id}`);
+    // A goal never lowers the chance of the team that scored it.
+    for (const p of pts.filter((x) => x.goal)) assert.ok(p.goal.team === g.home ? p.wp >= p.goal.before - 1e-9 : p.wp <= p.goal.before + 1e-9, `game ${g.id} at ${p.t}`);
+  }
+});
+
+test('luck ranges and rolling averages', () => {
+  assert.equal(luck(1, 2, null), null);
+  // 14 shots at 14%: 4 goals or more happen 12% of the time, so 4 is within reach of luck and 5 is not.
+  const k = luck(4, 1.96, Math.sqrt(1.96 * 0.86));
+  assert.deepEqual(k, { low: 0, high: 4, outside: false });
+  // The same answer as qbinom(c(0.1, 0.9), 200, 0.08) in R.
+  const many = luck(10, 16, Math.sqrt(16 * 0.92));
+  assert.deepEqual(many, { low: 11, high: 21, outside: true });
+  assert.equal(luck(5, 1.96, Math.sqrt(1.96 * 0.86)).outside, true);
+  assert.equal(luck(0, 1.96, Math.sqrt(1.96 * 0.86)).outside, false);
+  assert.deepEqual(rolling([1, 2, 3, 7].map((xg) => ({ xg })), 3, 'xg'), [1, 1.5, 2, 4]);
+});
+
+test('unplayed games have forecasts that agree with their odds', () => {
+  const s = app.meta.season, open = read(s + '/games').filter((g) => !g.final), scores = read(s + '/scores-all'), small = read(s + '/scores');
+  for (const g of open) {
+    const row = scores.find((x) => x.id === g.id);
+    assert.deepEqual(small.find((x) => x.id === g.id).score, row.score);
+    for (const { ending } of MODELS.win.options) {
+      const f = row['score' + ending];
+      assert.ok(Math.abs(f.home_reg + f.away_reg + f.overtime + f.shootout - 1) < 0.002, `game ${g.id}`);
+      assert.ok(Math.abs(f.home_reg + (f.overtime + f.shootout) / 2 - g['home_win' + ending]) < 0.01, `game ${g.id} ${ending}`);
+    }
+  }
+});
+
+test('the page asks for every script at once', () => {
+  const page = readFileSync('site/index.html', 'utf8');
+  const listed = [...page.matchAll(/rel="modulepreload" href="([^"]+)"/g)].map((m) => m[1]).sort();
+  const files = readdirSync('site/js', { recursive: true }).map((x) => 'js/' + String(x).replaceAll('\\', '/')).filter((x) => x.endsWith('.js')).sort();
+  assert.deepEqual(listed, files);
+});
+
+test('the file with every model loads only once another model is picked', async () => {
+  const asked = [], before = { ...app.picks }, mode = app.analyst;
+  globalThis.fetch = async (url) => { asked.push(url.split('/').pop()); return { ok: true, json: () => [{ id: 1, xg: 1, xg__xg2: 2 }] }; };
+  const get = async (analyst, xg) => { forget(); app.season = 2027; app.analyst = analyst; app.picks.xg = xg; return (await players())[0]; };
+  assert.equal((await get(true, '')).xg, 1);
+  assert.equal((await get(false, '__xg2')).xg, 1);
+  const other = await get(true, '__xg2');
+  assert.equal(other.xg, 2);
+  assert.ok(!('xg__xg2' in other));
+  assert.deepEqual(asked, ['players.json', 'players.json', 'players-all.json']);
+  Object.assign(app.picks, before);
+  app.analyst = mode;
+  forget();
 });

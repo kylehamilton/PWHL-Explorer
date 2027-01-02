@@ -7,7 +7,7 @@ schedule <- jsonlite::fromJSON("site/data/2027/games.json") |>
   transmute(season = 2027L, game_id = id, date, game_type = type, home_id = home,
             away_id = away, final = row_number() == 1)
 first <- schedule[1, ]
-results <- tibble(season = 2027L, game_type = "regular", team_id = c(first$home_id, first$away_id),
+results <- tibble(season = 2027L, game_type = "regular", team_id = c(first$home_id, first$away_id), opponent_id = rev(team_id),
                   won = c(TRUE, FALSE), decided = "regulation", points = c(3L, 0L),
                   gf = c(1L, 0L), ga = rev(gf), shots = 1L, shots_against = 1L, xg = 0.1, xga = 0.1,
                   pp_goals = 0L, pp_chances = 0L, pk_goals = 0L, pk_chances = 0L,
@@ -28,7 +28,7 @@ blank <- list(goalies = tibble(game_id = 1L, player_id = 2L, player = "Goalie", 
                 season = 2027L, game_type = "regular", date = first$date, minutes = 1,
                 saves = 0L, goals_against = 0L, shots_against = 0L),
               shots = tibble(game_id = integer(), goalie_id = integer(), season = integer(),
-                game_type = character(), empty_net = logical(), xg = double(), is_goal = logical()))
+                game_type = character(), empty_net = logical(), modeled = logical(), xg = double(), is_goal = logical()))
 stopifnot(goalie_games(blank)$saved_above_xg == 0)
 check_goalie_totals(goalie_games(blank), goalie_seasons(blank))
 message("PASS goalie appearance without a modeled shot")
@@ -72,19 +72,25 @@ swept <- bracket(tibble(home_id = c(east[1], east[4]), away_id = c(east[4], east
 stopifnot(swept$round2_odds[swept$team_id == east[4]] == 1, swept$title_odds[swept$team_id == east[1]] == 0)
 message("PASS playoff bracket, with and without real results")
 
-# Odds are replaced until a game is final, and never after that.
-games <- tibble(season = 2027L, game_id = 1:3, final = c(FALSE, FALSE, TRUE))
+# Odds are replaced until a game starts, and never after that.
+at <- \(text) as.POSIXct(text, tz = "UTC")
+games <- tibble(season = 2027L, game_id = 1:3, final = c(FALSE, FALSE, TRUE), date = c("2027-01-01", "2027-01-01", "2026-12-20"),
+                status = c("7:00 pm EST", "TBD", "Final"))
 odds <- \(p) tibble(game_id = 1:2, home_win = p, home_win__win2 = p)
 replayed <- tibble(season = 2027L, game_id = 1:3, elo = 0.9, ratings = 0.9, regression = 0.9, bayes = 0.9)
-one <- update_record(tibble(), odds(0.6), replayed, games, 2027L, as.Date("2026-12-30"))
-two <- update_record(one, odds(0.7), replayed, games, 2027L, as.Date("2026-12-31"))
-done <- update_record(two, tibble(), replayed, mutate(games, final = TRUE), 2027L, as.Date("2027-01-02"))
+one <- update_record(tibble(), odds(0.6), replayed, games, 2027L, at("2026-12-30 18:30"))
+two <- update_record(one, odds(0.7), replayed, games, 2027L, at("2026-12-31 18:30"))
+# On game day: one starts at midnight UTC, and the other has no start time.
+early <- update_record(two, odds(0.8), replayed, games, 2027L, at("2027-01-01 23:59"))
+late <- update_record(early, odds(0.9), replayed, games, 2027L, at("2027-01-02 00:01"))
+stopifnot(early$home_win[1:2] == c(0.8, 0.7), identical(late, early))
+done <- update_record(two, tibble(), replayed, mutate(games, final = TRUE), 2027L, at("2027-01-02 18:30"))
 stopifnot(one$home_win == c(0.6, 0.6, 0.9), one$saved == c(TRUE, TRUE, FALSE), two$home_win[1:2] == 0.7,
           done$home_win == c(0.7, 0.7, 0.9), done$as_of[1:2] == "2026-12-31", identical(done$saved, two$saved))
 # The same through a file, starting from a season with no saved odds yet.
 dir <- tempfile()
 write_json(update_record(tibble(), NULL, replayed, games, 2027L), dir, 2027, "record.json")
-back <- update_record(read_record(dir, 2027L), odds(0.6), replayed, games, 2027L, as.Date("2026-12-30"))
+back <- update_record(read_record(dir, 2027L), odds(0.6), replayed, games, 2027L, at("2026-12-30 18:30"))
 stopifnot(identical(back$home_win, one$home_win), identical(back$as_of, one$as_of))
 stopifnot(nrow(read_record(dir, 2024L)) == 0)
 message("PASS track record keeps the last odds from before each game")
@@ -143,7 +149,7 @@ stopifnot(models_match())
 message("PASS saved models match the model code")
 
 # The evaluation must consume held-out xG, even if the descriptive xG differs.
-shots <- tibble(season = 2024:2025, empty_net = FALSE, goalie_id = 2L, player_id = 1L,
+shots <- tibble(season = 2024:2025, empty_net = FALSE, modeled = TRUE, goalie_id = 2L, player_id = 1L,
                 is_goal = TRUE, xg = 0.7, is_home = TRUE, home_id = 1L, away_id = 2L)
 held <- mutate(shots[2, ], xg = 0.1)
 cached <- function(key, run) {

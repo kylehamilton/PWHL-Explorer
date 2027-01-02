@@ -1,0 +1,42 @@
+// What is still to come: score forecasts, what each game is worth, and where
+// teams could finish. update.R writes data/<season>/outlook.json.
+import { inSeason, isCurrent, team, to } from './data.js';
+import { h, fmt, card, table, startText } from './ui.js';
+import { teamLink } from './metrics.js';
+
+export const loadOutlook = async () => (isCurrent() ? inSeason('outlook.json').catch(() => null) : null);
+
+const pts = (v) => Math.round(100 * v);
+export const matchup = (g) => `${team(g.away).city} at ${team(g.home).city}`;
+
+// The coming games that move playoff odds the most.
+export function bigGames(outlook, games, n = 5) {
+  const byId = new Map(games.map((g) => [g.id, g]));
+  return [...(outlook?.stakes || [])].map((x) => ({ ...x, g: byId.get(x.id) })).filter((x) => x.g && !x.g.final)
+    .sort((a, b) => b.stakes - a.stakes).slice(0, n);
+}
+export function stakesCard(outlook, games, n = 5, full = false) {
+  const rows = bigGames(outlook, games, n);
+  if (!rows.length || rows[0].stakes < 0.01) return null;
+  const about = `Of the next ${outlook.stakes.length} games, these move the playoff race most. The swing is a team\u2019s playoff odds with a win, less its odds with a loss, averaged over both teams.`;
+  return card('Games that matter most', h('p', { class: 'soft small' }, about), full
+    ? table({ rows, sort: 'stakes', caption: 'Playoff odds with a win and with a loss', cols: [
+      { key: 'game', label: 'Game', name: true, cell: (r) => h('a', { href: to('game', r.id) }, matchup(r.g)) },
+      { key: 'when', label: 'When', left: true, fixed: true, get: (r) => startText(r.g) },
+      { key: 'stakes', label: 'Swing', long: 'Average swing in playoff odds, in percentage points', fmt: pts },
+      { key: 'away', label: 'Visitor, win or lose', fixed: true, get: (r) => `${fmt.pct(r.away_if_win)} or ${fmt.pct(r.away_if_lose)}` },
+      { key: 'home', label: 'Home, win or lose', fixed: true, get: (r) => `${fmt.pct(r.home_if_win)} or ${fmt.pct(r.home_if_lose)}` }] })
+    : h('ul', { class: 'leaders' }, rows.map((r) => h('li', null, h('a', { href: to('game', r.id) }, matchup(r.g)), h('b', { class: 'num' }, `${pts(r.stakes)}-point swing`), h('span', { class: 'soft small' }, startText(r.g))))));
+}
+
+// The chance of each place in the standings, one row per team. The shade
+// follows the number in the cell.
+export function placesTable(rows, caption) {
+  const n = Math.max(...rows.map((r) => r.place_odds?.length || 0));
+  if (!n) return null;
+  const shade = (v) => (v >= 0.005 ? `background:color-mix(in srgb,var(--bar) ${Math.round(6 + 42 * v)}%,transparent)` : null);
+  const show = (v) => (v >= 0.995 ? '>99%' : v >= 0.005 ? fmt.pct(v) : v > 0 ? '<1%' : '0');
+  return table({ caption, label: caption, rows: [...rows].sort((a, b) => b.points_mean - a.points_mean), cols: [
+    { key: 'team', label: 'Team', name: true, cell: (r) => teamLink(r.id) },
+    ...Array.from({ length: n }, (_, i) => ({ key: 'p' + i, label: h('span', { class: 'heat' }, ['1st', '2nd', '3rd'][i] || i + 1 + 'th'), get: (r) => r.place_odds[i], cell: (r) => h('span', { class: 'heat', style: shade(r.place_odds[i]) }, show(r.place_odds[i])) }))] });
+}

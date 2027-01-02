@@ -1,12 +1,13 @@
 // Methods: what the models are, what goes into them, how good they are, and
 // what they miss.
-import { h, fmt, table, card, day, choices } from '../ui.js';
+import { h, fmt, table, card, day, choices, dataTable } from '../ui.js';
 import { app, load, seasonLabel } from '../data.js';
 import { modelChecks } from '../model-checks.js';
 import { MODELS } from '../models.js';
 import { modelSelect } from '../options.js';
 import { spark, plot } from '../charts.js';
 
+// Plain names first, and what each number can and cannot say.
 const TERMS = [
   ['Expected goals (xG)', 'The chance that a shot on goal scores, from its location, type, what happened just before it, and whether it is a power play. Add up a player\u2019s shots and you get the goals an average shooter would have.'],
   ['Goals above xG (GAE)', 'Goals minus expected goals, without empty-net goals. Well above zero means great finishing, good luck, or both.'],
@@ -14,9 +15,14 @@ const TERMS = [
   ['xGF, xGA, xGD and xGF%', 'A team\u2019s expected goals for, against, the difference, and its share of the total. Rates are per 60 minutes.'],
   ['Per 60', 'What a player does in 60 minutes of ice time, so that players with different minutes can be compared.'],
   ['Percentile', 'The share of players at the same position she ranks ahead of. For penalty minutes, fewer is better.'],
-  ['Similar players', 'The closest players at her position on six rates: goals, xG, shots, assists, blocks and hits. A 100% match would be identical.'],
+  ['Similar players', 'The closest players at her position on six rates: goals, xG, shots, assists, blocks and hits. Rates that rise and fall together are not counted twice (a Mahalanobis distance). A 100% match would be identical.'],
+  ['What luck alone gives', 'Shots go in or stay out partly by chance. This is the range that would hold an average player\u2019s goals at least 80% of the time, on exactly the same shots. A result inside it is no proof of skill.'],
+  ['Chance of winning during a game', 'Starts from the odds before the game and uses the score and the time left. It does not know about penalties, shots or who is in net.'],
+  ['Swing', 'How much one game moves the playoff odds: a team\u2019s odds if it wins, minus its odds if it loses, averaged over the two teams.'],
+  ['Projection range', 'The 80% range should hold the real total four times in five. Across many players, one in five will land outside it.'],
   ['Power play percentage', 'Goals scored on the power play, divided by chances. Penalty kill is the share of chances stopped.'],
   ['Log loss and Brier score', 'Two ways to grade a probability. Both punish being confident and wrong. Lower is better.'],
+  ['CRPS', 'Grades a whole range of possible totals at once. It is like an average miss, but it also rewards ranges that are no wider than they need to be. Lower is better.'],
   ['PR AUC', 'How well a model ranks rare events such as goals. Random guessing scores the goal rate, about 0.08.'],
   ['Credible interval', 'The range that holds the true value with the stated probability, given the model and the data.'],
   ['Partial pooling', 'Estimating every player or team together, so those with little data are pulled toward the average.'],
@@ -29,14 +35,21 @@ const seasons = (x) => { const a = [].concat(x); return a.length > 1 ? `${season
 const near = (v) => (Math.abs(v) >= 100 ? fmt.n(v) : Math.abs(v) >= 10 ? fmt.d1(v) : fmt.d2(Math.abs(v) < 0.005 ? 0 : v));
 const pval = (p) => (p < 0.001 ? '<0.001' : p.toFixed(3));
 
+// The gap from the default model on the same shots, games or players.
+const versus = (digits) => ({ key: 'diff', label: 'Against the default', long: 'Difference from the default model, with a 95% interval. Negative is better', cell: (r) => {
+  if (r.diff === null || r.diff === undefined) return '–';
+  const s = (v) => (v < 0 ? '\u2212' : '+') + Math.abs(v).toFixed(digits);
+  return `${s(r.diff)} (${s(r.low)} to ${s(r.high)})`;
+} });
+
 // How each kind of model was compared, and what it was compared with.
 const COMPARE = {
-  xg: { base: 'Season average only', note: (n) => `Held-out shots from ${seasons(n.xg_seasons)} (${n.xg_shots.toLocaleString('en-US')} in all). Each season is predicted from earlier ones. A calibration slope of 1 is ideal.`,
-    cols: [{ key: 'log_loss', label: 'Log loss', get: (r) => r.log_loss, fmt: (v) => v.toFixed(4) }, { key: 'brier', label: 'Brier', fmt: (v) => v.toFixed(4) }, { key: 'auc', label: 'ROC AUC', fmt: d3 }, { key: 'pr_auc', label: 'PR AUC', fmt: d3 }, { key: 'slope', label: 'Calibration slope', fmt: fmt.d2 }] },
-  projection: { base: 'Current pace', note: (n) => `Points over the rest of ${seasonLabel(n.projection_season)} for ${n.projection_players} players, projected a quarter and halfway through. CRPS grades the whole range, and Poisson deviance grades counts. The 80% ranges are whole numbers that include both ends, as on the site, so they should hold 80% or a little more. The last column is the average miss for the ${n.projection_rookies} rookies alone.`,
-    cols: [{ key: 'mae', label: 'MAE', long: 'Mean absolute error', fmt: fmt.d2 }, { key: 'rmse', label: 'RMSE', long: 'Root mean squared error', fmt: fmt.d2 }, { key: 'deviance', label: 'Poisson deviance', fmt: fmt.d2 }, { key: 'crps', label: 'CRPS', long: 'Continuous ranked probability score', fmt: fmt.d2 }, { key: 'coverage', label: '80% range holds', fmt: fmt.pct }, { key: 'rookie_mae', label: 'Rookie MAE', fmt: fmt.d2 }] },
-  win: { base: 'Home win rate only', note: (n) => `${n.win_games} held-out games from ${seasons(n.win_seasons)}. The last column is the change in log loss from always quoting the usual home win rate, with one standard error. Negative is better.`,
-    cols: [{ key: 'log_loss', label: 'Log loss', fmt: d3 }, { key: 'brier', label: 'Brier', fmt: d3 }, { key: 'accuracy', label: 'Winners picked', fmt: fmt.pct }, { key: 'versus_base', label: 'Against home rate', get: (r) => (r.model === 'baseline' ? '–' : `${r.versus_base < -0.0005 ? '\u2212' : r.versus_base >= 0.0005 ? '+' : ''}${Math.abs(r.versus_base).toFixed(3)} ± ${r.se.toFixed(3)}`) }] },
+  xg: { base: 'Season average only', note: (n) => `Held-out shots from ${seasons(n.xg_seasons)} (${n.xg_shots.toLocaleString('en-US')} in all). Each season is predicted from earlier ones, and the baseline is the goal rate of those seasons. A calibration slope of 1 is ideal. The last column compares log loss, resampling whole games.`,
+    cols: [{ key: 'log_loss', label: 'Log loss', get: (r) => r.log_loss, fmt: (v) => v.toFixed(4) }, { key: 'brier', label: 'Brier', fmt: (v) => v.toFixed(4) }, { key: 'auc', label: 'ROC AUC', fmt: d3 }, { key: 'pr_auc', label: 'PR AUC', fmt: d3 }, { key: 'slope', label: 'Calibration slope', fmt: fmt.d2 }, versus(4)] },
+  projection: { base: 'Current pace', note: (n) => `Points over the rest of ${seasonLabel(n.projection_season)} for ${n.projection_players} players, projected a quarter and halfway through. CRPS grades the whole range, and Poisson deviance grades counts. The 80% ranges are whole numbers that include both ends, as on the site, so they should hold 80% or a little more. Rookie MAE is the average miss for the ${n.projection_rookies} rookies alone. The last column compares CRPS, resampling players.`,
+    cols: [{ key: 'mae', label: 'MAE', long: 'Mean absolute error', fmt: fmt.d2 }, { key: 'rmse', label: 'RMSE', long: 'Root mean squared error', fmt: fmt.d2 }, { key: 'deviance', label: 'Poisson deviance', fmt: fmt.d2 }, { key: 'crps', label: 'CRPS', long: 'Continuous ranked probability score', fmt: fmt.d2 }, { key: 'coverage', label: '80% range holds', fmt: fmt.pct }, { key: 'rookie_mae', label: 'Rookie MAE', fmt: fmt.d2 }, versus(3)] },
+  win: { base: 'Home win rate only', note: (n) => `${n.win_games} held-out games from ${seasons(n.win_seasons)}. Against home rate is the change in log loss from always quoting the usual home win rate, with one standard error. The last column is the change from the default model. Negative is better.`,
+    cols: [{ key: 'log_loss', label: 'Log loss', fmt: d3 }, { key: 'brier', label: 'Brier', fmt: d3 }, { key: 'accuracy', label: 'Winners picked', fmt: fmt.pct }, { key: 'versus_base', label: 'Against home rate', get: (r) => (r.model === 'baseline' ? '–' : `${r.versus_base < -0.0005 ? '\u2212' : r.versus_base >= 0.0005 ? '+' : ''}${Math.abs(r.versus_base).toFixed(3)} ± ${r.se.toFixed(3)}`) }, versus(3)] },
   playoffs: { base: 'Every game a coin flip', note: (n) => `Final standings in ${seasons(n.playoff_seasons)}, simulated from four points in each season. Brier grades the odds of finishing in the top four.`,
     cols: [{ key: 'miss', label: 'Average miss, points', fmt: fmt.d1 }, { key: 'coverage', label: '80% range covers', fmt: fmt.pct }, { key: 'brier', label: 'Brier', fmt: d3 }] }
 };
@@ -91,7 +104,7 @@ function bayesian(b) {
   const show = (kind, v) => (kind === 'times' ? `${v >= 1 ? '+' : '\u2212'}${Math.round(Math.abs(v - 1) * 100)}%` : kind === 'spread' ? `\u00d7${fmt.d2(v)}` : fmt.d2(v));
   const bad = b.sampler.filter((r) => r.rhat > 1.02 || r.ess < 400 || r.divergent > 0.005 * r.draws);
   const both = b.talent?.find((r) => r.model === 'both');
-  const helps = both && both.change + both.se < 0;
+  const helps = both && both.change + 1.96 * both.se < 0;
   return card('Bayesian models',
     h('p', { class: 'prose' }, 'Three hierarchical models are fitted in R with brms, which writes and runs them in Stan. Each one shares information across players or teams, so short records are pulled toward the average and every estimate comes with a credible interval. The priors are weakly informative: they keep the spread between teams and between players to plausible sizes.'),
     BAYES.map(([name, formula, about]) => h('div', { class: 'model' }, h('h3', null, name), h('p', { class: 'formula' }, formula), h('p', null, about))),
@@ -99,7 +112,7 @@ function bayesian(b) {
     table({ wrap: true, label: 'Bayesian estimates', rows: b.estimates, cols: [{ key: 'label', label: 'Estimate', name: true }, { key: 'model', label: 'Model', left: true, get: (r) => MODEL[r.model] }, { key: 'mid', label: 'Median', get: (r) => show(r.kind, r.mid) }, { key: 'range', label: '95% interval', get: (r) => `${show(r.kind, r.low)} to ${show(r.kind, r.high)}` }] }),
     h('h3', null, 'Predicting the next season'),
     h('p', { class: 'soft prose' }, 'Player and goalie estimates describe all available history. The prediction test fits both shot quality and talent on earlier seasons only, without adjusting for scoring in the season being tested.'),
-    b.talent_holdout ? [h('p', { class: 'soft prose' }, `${b.talent_shots.toLocaleString('en-US')} shots from ${seasons(b.talent_seasons)}. The last column is the change in log loss per 1,000 shots, with one standard error. Negative is better. ${helps ? 'Knowing who is shooting and who is in net helps, but the gain is small. Read the talent estimates as careful descriptions more than forecasts.' : 'Past finishing and goaltending add little that carries over to the next season, so read the talent estimates as careful descriptions, not forecasts.'}`),
+    b.talent_holdout ? [h('p', { class: 'soft prose' }, `${b.talent_shots.toLocaleString('en-US')} shots from ${seasons(b.talent_seasons)}. The last column is the change in log loss per 1,000 shots, with one standard error. Negative is better. ${helps ? 'Knowing who is shooting and who is in net helps, but the gain is small. Read the talent estimates as careful descriptions more than forecasts.' : 'Any gain from knowing who is shooting and who is in net is too small to tell from chance, so read the talent estimates as careful descriptions, not forecasts.'}`),
       table({ label: 'Talent test', rows: b.talent, cols: [{ key: 'model', label: 'Prediction', name: true, get: (r) => TALENT[r.model] }, { key: 'log_loss', label: 'Log loss', fmt: (v) => v.toFixed(4) }, { key: 'pr_auc', label: 'PR AUC', fmt: d3 }, { key: 'change', label: 'Change per 1,000 shots', get: (r) => (r.model === 'xg' ? '\u2013' : `${sign(r.change)} \u00b1 ${fmt.d2(r.se)}`) }] })] : h('p', { class: 'soft' }, 'Updated prediction results are pending the next model refit.'),
     h('div', { class: 'grid two' },
       h('div', { class: 'stack', style: 'gap:10px' }, h('h3', null, 'Sampler checks'), h('p', { class: 'soft' }, `Each model runs four chains and drops the first half of each as warmup. R-hat should be below 1.02, effective draws above 400, and divergent draws rare. ${bad.length ? `Check ${bad.map((r) => MODEL[r.model].toLowerCase()).join(' and ')}.` : 'All three models pass.'}`),
@@ -108,6 +121,27 @@ function bayesian(b) {
         plot({ x: [-0.6, 6.6], y: [0, 0.4], xt: b.goals_per_game.map((d) => [d.goals, d.goals === 6 ? '6+' : d.goals]), yt: [[0, '0%'], [0.2, '20%'], [0.4, '40%']], xLabel: 'Goals in regulation', bars: b.goals_per_game.map((d) => [d.goals, d.observed]),
           label: 'Share of games in which a team scored 0 to 6 or more goals, actual and simulated.', dots: b.goals_per_game.map((d) => ({ x: d.goals, y: d.simulated, low: d.low, high: d.high, miss: d.observed < d.low || d.observed > d.high })),
           tips: (d, i) => [`${i === 6 ? '6 or more' : i} goals`, [`Actual ${fmt.d1(b.goals_per_game[i].observed * 100)}%`, `Simulated ${fmt.d1(d.y * 100)}%`]] }))));
+}
+
+// The smaller estimates: the chance of winning during a game, milestones and luck.
+function otherChecks(c) {
+  const g = c.in_game, m = c.milestones, names = { base: 'Home win rate only', before: 'Odds from before the game', in_game: 'Score and clock, from those odds' };
+  if (!g && !m) return null;
+  const whole = (v) => Math.round(100 * v) + '%';
+  const carry = (x, who) => (x?.r === undefined ? null : h('li', null, `${who}: correlation ${fmt.d2(x.r)}, 95% interval ${fmt.d2(x.low)} to ${fmt.d2(x.high)}, from ${x.pairs} pairs of seasons with at least ${x.min_shots} shots in each.`));
+  return card('Other estimates',
+    g ? [h('h3', null, 'Chance of winning during a game'),
+      h('p', { class: 'prose' }, 'Each team scores at random moments, at a rate set by the odds before the game, the score and the clock. Trailing teams score more late, and so do teams shooting at an empty net. The chance of winning adds up every way the remaining goals could fall. Overtime counts as even.'),
+      h('p', { class: 'soft prose' }, `Tested every 30 seconds of regulation in ${g.games} games from ${seasons(g.seasons)}, with scoring rates from earlier seasons. The last column compares log loss, resampling whole games. Calibration slope ${fmt.d2(g.slope)}, where 1 is ideal.`),
+      table({ label: 'Chance of winning during a game', rows: g.scores, cols: [{ key: 'model', label: 'Prediction', name: true, get: (r) => names[r.model] }, { key: 'log_loss', label: 'Log loss', fmt: d3 }, { key: 'brier', label: 'Brier', fmt: d3 }, { ...versus(3), label: 'Against the model used' }] }),
+      dataTable('Predicted and actual by group', [{ key: 'predicted', label: 'Home team given', name: true, get: (r) => whole(r.predicted) }, { key: 'observed', label: 'Home team won', get: (r) => whole(r.observed) }, { key: 'games', label: 'Games' }], g.calibration)] : null,
+    m ? [h('h3', null, 'Milestones'), h('p', { class: 'prose' }, 'The chance that a player reaches the next round number this season is the share of her simulated finishes that get there. Groups of past chances, and how often the milestone was reached:'),
+      table({ label: 'Milestones', rows: m, cols: [{ key: 'predicted', label: 'Chance given', name: true, get: (r) => whole(r.predicted) }, { key: 'observed', label: 'Reached', get: (r) => whole(r.observed) }, { key: 'n', label: 'Projections' }] })] : null,
+    c.carry_over ? [h('h3', null, 'Does beating expected goals last?'), h('p', { class: 'prose' }, 'Goals above expected per shot, in one season and the next. A correlation near 0 says little about the future, and one whose interval includes 0 could be chance. So this site does not promise that a hot or cold player will stay that way.'),
+      h('ul', { class: 'prose', style: 'padding-left:20px' }, carry(c.carry_over.skaters, 'Skaters'), carry(c.carry_over.goalies, 'Goalies'))] : null,
+    h('h3', null, 'How a default model is chosen'),
+    h('p', { class: 'prose' }, 'The rule was written down before the version 6 tests. A model becomes the default only if it beats the current one on seasons it has not seen, by more than a set amount, and by more than chance would explain (a 95% interval that leaves out zero). If two models are about equal, the simpler one stays. The other models remain available here as alternatives.'),
+    h('p', { class: 'prose' }, 'There is one exception. An average of the three expected goals models passed this rule, but the regression was kept. Its weights can be read one by one, every goalie and finishing number depends on it, and all of the gain came from 2025-26. The pooled player projections also owe most of their gain to one season, 2024-25. They were adopted as the rule says, because nothing else is built on them. Both will be tested again after this season.'));
 }
 
 // Turn web addresses in a citation into links.
@@ -140,13 +174,17 @@ export async function render() {
     card('Models', choices('Choose a model', Object.entries(MODELS).map(([k, x]) => [k, x.name]), tab, draw), box),
     bayesian(checks.bayes),
     await modelChecks(),
+    otherChecks(checks),
     card('Data limitations', h('ul', { class: 'prose', style: 'padding-left:20px;display:flex;flex-direction:column;gap:8px' },
-      ['The league\u2019s feed has no missed shots. Expected goals cover shots on goal only, so they cannot be compared with NHL totals.',
-        'There are no on-ice or line statistics. The feed\u2019s on-ice lists left out about one in seven players who were officially on the ice for goals.',
+      ['The league\u2019s feed has no missed shots. Expected goals cover shots on goal only, so they cannot be compared with totals built from all unblocked attempts, as most NHL numbers are.',
+        'There is no puck or player tracking. Movement before a shot is the distance from the last recorded event divided by the time since it, which is a rough stand-in.',
+        'Shot type is missing for some shots, more often for goals than for saves. The models treat those as an average mix of types.',
+        'Penalty shots and empty-net shots have no expected goals.',
+        'There are no on-ice or line statistics. The feed\u2019s on-ice lists left out about one in seven players who were officially on the ice for goals. That is why there is no adjusted plus-minus, wins above replacement or individual defensive rating here.',
         'Power-play shots use the league\u2019s own label.',
         'About 2% of shots were recorded at the wrong end of the rink. They have been turned around.',
         'Player and goalie totals cover the regular season. Replays include the playoffs.'].map((t) => h('li', null, t)))),
-    card('Latest update', h('p', null, `Games through ${m.last_game_date ? day(m.last_game_date, true) : 'last season'}. Models last refitted ${day(m.models_fitted_on, true)}.${m.missing_games.length ? ` ${m.missing_games.length} finished games are not in the feed yet.` : ''}`),
+    card('Latest update', h('p', null, `Games through ${m.last_game_date ? day(m.last_game_date, true) : 'last season'}. Models last refitted ${day(m.models_fitted_on, true)}${m.model_version ? ` (version ${m.model_version})` : ''}.${m.missing_games.length ? ` ${m.missing_games.length} finished games are not in the feed yet.` : ''}`),
       table({ wrap: true, caption: `Checks run on the ${seasonLabel(m.season)} data before publishing`, rows: m.checks, cols: [{ key: 'check', label: 'Check', name: true }, { key: 'ok', label: 'Result', left: true, cell: (r) => h('span', { class: 'chip ' + (r.ok ? 'ok' : 'watch') }, r.ok ? 'OK' : 'Failed') }, { key: 'detail', label: 'Detail', left: true }] }),
       citations(cited))
   ] };

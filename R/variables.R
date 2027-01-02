@@ -9,11 +9,11 @@ xg_variables <- tribble(
   "from_center", "Distance off center",  "ft",       "smooth, boosted", "The other axis. Left and right are pooled to halve the noise.",
   "behind_net",  "Behind the goal line", "",         "ridge, boosted", "Shots from past x = 89 (wraparounds and bank attempts) behave differently from open-ice angles.",
   "outside_zone","Outside the blue line","",         "ridge, boosted", "Long shots from past the offensive blue line (x < 25) score much less often than a smooth distance tail predicts.",
-  "shot_type",   "Shot type",            "",         "both",   "Tips, slap shots and backhands beat goalies at different rates, and their drop-off with distance differs.",
+  "shot_type",   "Shot type",            "",         "both",   "Tips, slap shots and backhands beat goalies at different rates, and their drop-off with distance differs. The feed leaves the type out more often after a goal, so a shot with no type counts as the usual mix of types.",
   "rebound",     "Rebound",              "",         "both",   "A shot within 3 seconds of a teammate\u2019s shot. The goalie is often out of position.",
   "side_change", "Rebound across the net", "",       "both",   "A rebound shot from the other side of the rink, which makes the goalie move. Added in the December 2026 review.",
   "quick",       "Quick shot",           "",         "both",   "Within 4 seconds of any other event. Stands in for rushes and turnovers, which the feed does not record.",
-  "puck_speed",  "Puck speed",           "ft/s",     "both",   "Distance from the last event divided by the time since. Another stand-in for rushes. Added in the December 2026 review.",
+  "event_speed", "Movement since the last event", "ft/s", "both", "Distance between where the last event and this shot were recorded, divided by the whole seconds between them. It stands in for rushes and passes across the ice. It is not the speed of the puck, which nobody records.",
   "strength",    "Strength",             "",         "both",   "Power plays give shooters more time and space.",
   "lead",        "Score differential",   "goals",    "boosted", "Goals ahead or behind when the shot was taken, capped at three. Play changes when a team is chasing or protecting a lead.",
   "gap",         "Time since the last event", "seconds", "boosted", "Lets the trees find their own cutoffs for rebounds and quick shots. Capped at 60.",
@@ -49,7 +49,7 @@ win_variables <- tribble(
   "special_teams", "Power-play xG margin",  "goals",   "regression",         "Power-play threat less penalty-kill leaks.",
   "faceoffs",      "Faceoff percentage",    "points",  "regression",         "Possession off the draw.",
   "form",          "Recent goal margin",    "goals",   "regression",         "Last five games, in case form matters beyond the season to date.",
-  "lineup",        "Lineup strength",       "points",  "regression",         "Expected points from the skaters who dressed. Catches injuries and absences.",
+  "lineup",        "Lineup strength",       "points",  "regression",         "Expected points from the skaters who dressed for the last game. Catches longer injuries and absences.",
   "rest",          "Rest",                  "days",    "regression, bayes",  "Days since the last game, up to seven.",
   "travel",        "Travel",                "1,000 km", "regression",        "Distance from the last game\u2019s city.",
   "neutral",       "Neutral site",          "",        "regression",         "More than 100 km from the home team\u2019s base, where home ice may be worth less.",
@@ -97,13 +97,13 @@ summarise_variables <- function(spec, columns) {
 yes_no <- \(x) factor(if_else(as.logical(x), "Yes", "No"), c("Yes", "No"))
 
 describe_xg <- function(shots) {
-  x <- xg_inputs(filter(shots, !empty_net))
+  x <- xg_inputs(filter(shots, modeled))
   columns <- list(
     distance = x$distance, angle = x$angle, x_att = x$x_att, from_center = x$from_center,
     behind_net = yes_no(x$behind_net), outside_zone = yes_no(x$outside_zone),
-    shot_type = fct_label(x$shot_type, c(Default = "Not given")),
+    shot_type = factor(if_else(x$shot_type %in% shot_types, x$shot_type, "Not given"), c(shot_types, "Not given")),
     rebound = yes_no(x$rebound), side_change = yes_no(x$side_change), quick = yes_no(x$quick),
-    puck_speed = x$puck_speed, lead = x$lead, gap = pmin(coalesce(x$gap, 60), 60), home = yes_no(x$is_home),
+    event_speed = x$event_speed, lead = x$lead, gap = pmin(coalesce(x$gap, 60), 60), home = yes_no(x$is_home),
     strength = fct_label(x$strength, c(ev = "Even strength", pp = "Power play", sh = "Short-handed"))
   )
   summarise_variables(xg_variables, columns)
@@ -149,7 +149,7 @@ describe_playoffs <- function(table_now, left, elo, ratings, margins, strength) 
 # deviation, or yes against no.
 test_xg_variables <- function(d) {
   shots <- d$shots |>
-    filter(!empty_net) |>
+    filter(modeled) |>
     left_join(select(d$skaters, game_id, player_id, position, pos_group), by = c("game_id", "player_id")) |>
     mutate(
       late = as.integer(period >= 3),
@@ -161,12 +161,12 @@ test_xg_variables <- function(d) {
       same_team = as.integer(coalesce(last_team == team_id, FALSE)),
       side_change = as.integer(side_change)
     )
-  base <- goal ~ log(distance + 1) + distance + angle + I(angle^2) + distance:angle + shot_type +
+  base <- goal ~ log(distance + 1) + distance + angle + I(angle^2) + distance:angle + backhand + slap + snap + tip +
     rebound + quick + strength
   x <- xg_inputs(shots)
   spec <- tribble(
     ~id,             ~label,                          ~used,
-    "puck_speed",    "Puck speed since the last event", TRUE,
+    "event_speed",   "Movement since the last event", TRUE,
     "side_change",   "Rebound across the net",        TRUE,
     "behind_net",    "Behind the goal line",          TRUE,
     "outside_zone",  "Outside the blue line",         TRUE,
@@ -179,7 +179,7 @@ test_xg_variables <- function(d) {
     "defender",      "Shooter is a defender",         FALSE,
     "off_wing",      "Shot from the off side",        FALSE
   )
-  start <- list(plain = base, full = update(base, . ~ . + puck_speed + side_change + behind_net + outside_zone))
+  start <- list(plain = base, full = update(base, . ~ . + event_speed + side_change + behind_net + outside_zone))
   fits <- map(start, \(f) glm(f, binomial, x))
   spec |>
     mutate(map2(id, used, \(v, u) {

@@ -2,6 +2,23 @@
 # here uses held-out predictions, so the site never grades a model on data it
 # was trained on.
 
+# Is model a better than model b on the same rows? The mean difference in loss
+# with a 95% interval, resampling whole games or players because their rows are
+# not independent. Below zero, a is better.
+paired_interval <- function(a, b, block, n = 2000) {
+  sums <- rowsum(cbind(a - b, 1), block)
+  set.seed(settings$seed)
+  sims <- replicate(n, {
+    i <- sample(nrow(sums), replace = TRUE)
+    sum(sums[i, 1]) / sum(sums[i, 2])
+  })
+  tibble(diff = mean(a - b), low = quantile(sims, 0.025, names = FALSE), high = quantile(sims, 0.975, names = FALSE))
+}
+row_loss <- function(y, p) {
+  p <- pmin(pmax(p, 1e-15), 1 - 1e-15)
+  -(y * log(p) + (1 - y) * log(1 - p))
+}
+
 xg_checks <- function(held_out) {
   y <- as.integer(held_out$is_goal)
 
@@ -33,7 +50,7 @@ xg_checks <- function(held_out) {
 
   list(
     scores = held_out |>
-      reframe(score_predictions(as.integer(is_goal), xg), .by = season),
+      reframe(score_predictions(as.integer(is_goal), xg, base), .by = season),
     slope = unname(slope[2]), intercept = unname(slope[1]),
     rebound_share = mean(held_out$rebound),
     calibration = calibration, distance = distance, rinks = rinks
@@ -95,18 +112,27 @@ game_checks <- function(predicted) {
 
 # ---- Side-by-side scores ----
 
+# Every model is scored on the same shots. The baseline gives each shot the goal
+# rate of earlier seasons. diff, low and high compare each model's log loss with
+# the first model's.
 compare_xg <- function(held_out) {
-  y <- as.integer(held_out[[1]]$is_goal)
-  base <- held_out[[1]] |>
-    mutate(p = mean(is_goal), .by = season) |>
-    pull(p)
-  score <- \(p) tibble(
-    log_loss = log_loss(y, p), brier = mean((p - y)^2),
-    auc = if (n_distinct(p) > 10) score_predictions(y, p)$auc else 0.5,
-    pr_auc = if (n_distinct(p) > 10) pr_auc(y, p) else mean(y),
-    slope = if (n_distinct(p) > 10) unname(coef(glm(y ~ qlogis(p), family = binomial))[2]) else NA
-  )
-  bind_rows(c(map(held_out, \(h) score(h$xg)), list(baseline = score(base))), .id = "model")
+  first <- held_out[[1]]
+  stopifnot(all(map_lgl(held_out, \(h) identical(h$row, first$row))))
+  y <- as.integer(first$is_goal)
+  score <- \(p, constant = FALSE) {
+    fit <- if (!constant) coef(glm(y ~ qlogis(p), family = binomial))
+    same <- identical(p, first$xg)
+    bind_cols(
+      tibble(log_loss = log_loss(y, p), brier = mean((p - y)^2),
+             auc = if (constant) 0.5 else score_predictions(y, p)$auc,
+             pr_auc = if (constant) mean(y) else pr_auc(y, p),
+             intercept = if (constant) NA else unname(coef(glm(y ~ offset(qlogis(p)), family = binomial))[1]),
+             slope = if (constant) NA else unname(fit[2])),
+      if (same) tibble(diff = NA_real_, low = NA_real_, high = NA_real_) else
+        paired_interval(row_loss(y, p), row_loss(y, first$xg), first$game_id)
+    )
+  }
+  bind_rows(c(map(held_out, \(h) score(h$xg)), list(baseline = score(first$base, TRUE))), .id = "model")
 }
 
 # rookies: player ids, to score first-year players by themselves.
@@ -116,16 +142,25 @@ compare_projections <- function(results, rookies = integer()) {
     n <- length(draws)
     mean(abs(draws - actual)) - sum((2 * seq_len(n) - n - 1) * draws) / n^2
   }
+  points_of <- \(r) filter(r, stat == "points") |> arrange(season, share, player_id)
+  first <- points_of(results[[1]])
+  first_crps <- map2_dbl(first$draws, first$actual, crps)
   rows <- imap(results, \(r, name) {
-    pts <- filter(r, stat == "points")
+    pts <- points_of(r)
+    stopifnot(identical(pts$player_id, first$player_id), identical(pts$actual, first$actual))
+    each <- map2_dbl(pts$draws, pts$actual, crps)
     new <- filter(pts, player_id %in% rookies)
     # Poisson deviance: like squared error, but fair to small counts.
     deviance <- with(pts, 2 * mean(if_else(actual > 0, actual * log(pmax(actual, 1) / pmax(mean, 1e-6)), 0) - (actual - mean)))
     tibble(model = name, mae = mean(abs(pts$median - pts$actual)), rmse = sqrt(mean((pts$mean - pts$actual)^2)),
            deviance = deviance, rookie_mae = mean(abs(new$median - new$actual)),
-           crps = mean(map2_dbl(pts$draws, pts$actual, crps)),
+           crps = mean(each),
            # As shown on the site: whole numbers, with both ends included.
-           coverage = mean(pts$actual >= pts$low80 & pts$actual <= pts$high80))
+           coverage = mean(pts$actual >= pts$low80 & pts$actual <= pts$high80),
+           width = mean(pts$high80 - pts$low80),
+           # CRPS against the first model, resampling players.
+           if (name == names(results)[1]) tibble(diff = NA_real_, low = NA_real_, high = NA_real_) else
+             paired_interval(each, first_crps, pts$player_id))
   }) |>
     list_rbind()
   pace <- filter(results[[1]], stat == "points")
@@ -135,13 +170,19 @@ compare_projections <- function(results, rookies = integer()) {
                          rookie_mae = mean(abs(new$pace - new$actual))))
 }
 
+# versus_base and se compare each model with the home win rate. diff, low and
+# high compare it with the first model.
 compare_games <- function(held_out, columns) {
   y <- held_out$y
   map(set_names(c(columns, "base")), \(k) {
     p <- held_out[[k]]
-    extra <- -(y * log(p) + (1 - y) * log(1 - p)) + (y * log(held_out$base) + (1 - y) * log(1 - held_out$base))
-    tibble(model = if (k == "base") "baseline" else k, log_loss = log_loss(y, p), brier = mean((p - y)^2),
-           accuracy = mean((p > 0.5) == y), versus_base = mean(extra), se = sd(extra) / sqrt(length(y)))
+    extra <- row_loss(y, p) - row_loss(y, held_out$base)
+    bind_cols(
+      tibble(model = if (k == "base") "baseline" else k, log_loss = log_loss(y, p), brier = mean((p - y)^2),
+             accuracy = mean((p > 0.5) == y), versus_base = mean(extra), se = sd(extra) / sqrt(length(y))),
+      if (k == columns[1]) tibble(diff = NA_real_, low = NA_real_, high = NA_real_) else
+        paired_interval(row_loss(y, p), row_loss(y, held_out[[columns[1]]]), held_out$game_id)
+    )
   }) |>
     list_rbind()
 }
@@ -149,7 +190,7 @@ compare_games <- function(held_out, columns) {
 compare_standings <- function(tested) {
   tested |>
     summarise(
-      snapshots = n(), miss = mean(abs(points_median - actual_points)),
+      snapshots = n(), seasons = n_distinct(season), miss = mean(abs(points_median - actual_points)),
       coverage = mean(actual_points >= points_low & actual_points <= points_high),
       brier = mean((playoff_odds - (rank <= 4))^2), .by = model
     )

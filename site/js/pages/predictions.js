@@ -11,6 +11,8 @@ import { loadTv } from '../slotwork.js';
 import { remainingSOS, scheduleRank, playoffStatus } from '../schedule.js';
 import { loadOddsHistory, oddsByDate } from '../odds-history.js';
 import { loadRecord, recordCard } from '../record.js';
+import { loadOutlook, stakesCard, placesTable } from '../outlook.js';
+import { whatIfCard } from '../what-if.js';
 
 const statusChip = (st) => {
   if (!st) return null;
@@ -24,7 +26,7 @@ const statusChip = (st) => {
 
 export async function render() {
   if (!isCurrent()) return { title: 'Predictions', view: [h('h1', null, 'Predictions'), h('p', { class: 'lead' }, `${seasonLabel(app.season)} is over, so there is nothing left to predict.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: '#predictions' }, `Go to ${seasonLabel(app.meta.season)}`))] };
-  const [rows, list, games, checks, record, history] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), load('model_checks.json'), loadRecord(), loadOddsHistory(), loadTv()]);
+  const [rows, list, games, checks, record, history, outlook] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), load('model_checks.json'), loadRecord(), loadOddsHistory(), loadOutlook(), loadTv()]);
   const next = games.filter((g) => !g.final && g.home_win !== undefined && g.home_win !== null);
   const regular = games.some((g) => !g.final && g.type === 'regular');
   if (!next.length) return { title: 'Predictions', view: [h('h1', null, 'Predictions'), h('p', { class: 'lead' }, `Every game in ${seasonLabel(app.season)} has been played. Predictions return when next season starts.`)] };
@@ -39,10 +41,11 @@ export async function render() {
     ratings: 'Scores come from two Poisson distributions set by each team\u2019s goal rating and home ice, and each simulated season draws its own ratings to reflect how uncertain they are.' })[picked('playoffs').id]
     + ' Points follow the league\u2019s 3-2-1-0 system.';
   const howPlayers = !app.analyst ? 'Season totals: points so far plus the projected rest of the season. The bar is the 80% range, and the mark is the middle projection.'
-    : `These are final totals: what a player has now plus a simulated rest of the season. ` + ({ regression: 'Her scoring rate per 60 minutes comes from a penalized Poisson regression on her shots, chances, ice time, role and age.',
+    : `These are final totals: what a player has now plus a simulated rest of the season. ` + ({ pooled: 'Half of her simulated finishes use a gamma-Poisson model of her own scoring rate, and half use a regression on her shots, chances, ice time, role and age.',
+    regression: 'Her scoring rate per 60 minutes comes from a penalized Poisson regression on her shots, chances, ice time, role and age.',
     bayes: 'Her goals and assists per 60 minutes come from a Bayesian hierarchical model. It starts from her position, age and rookie status, and moves toward her own results as they build up.',
     gamma_poisson: 'Her scoring rate per 60 minutes blends this season with earlier ones, and is pulled toward the average for her position when she has played little (a gamma-Poisson model).' })[picked('projection').id]
-    + ` The model multiplies that rate by her expected ice time and games played, then draws ${many(k.player_sims)} possible finishes. The bar is the 80% prediction interval, from the 10th to the 90th percentile of those finishes. The mark is the median.`;
+    + ` Each rate is multiplied by her expected ice time and games played, and the finish is then drawn at random ${many(k.player_sims)} times. The bar is the 80% prediction interval, from the 10th to the 90th percentile of those finishes. The mark is the median.`;
 
   const gamesBox = h('div', { class: 'games strip', tabindex: 0, role: 'region', 'aria-label': 'Next games' }), more = h('div');
   const drawGames = (n) => { gamesBox.replaceChildren(...next.slice(0, n).map(gameCard)); more.replaceChildren(next.length > n ? h('button', { type: 'button', class: 'btn', onclick: () => { gamesBox.classList.remove('strip'); drawGames(n + 16); } }, 'Show more games') : ''); };
@@ -70,6 +73,7 @@ export async function render() {
       { key: 'points', label: 'Points' }, { key: 'points_median', label: 'Projected', long: 'Projected final points' },
       { key: 'r', label: '80% range', get: (r) => `${r.points_low} to ${r.points_high}` },
       { key: 'first_odds', label: '1st place', long: 'Chance of finishing first', fmt: fmt.odds },
+      { key: 'home_ice_odds', label: 'Home ice', long: 'Chance of finishing first or second, which brings home ice in the first round', fmt: fmt.odds },
       { key: 'title_odds', label: 'Cup', long: 'Chance of winning the Walter Cup', fmt: fmt.odds },
       app.analyst ? { key: 'sos', label: 'Opp. rating', long: 'Strength of remaining opponents: their average Elo rating, where 1500 is average', get: (r) => sos.get(r.id)?.elo, fmt: fmt.n }
         : { key: 'sos', label: 'Opponents', long: 'Strength of remaining opponents, from 1st (hardest) to last', get: (r) => scheduleRank(sos, r.id)?.rank, fmt: (v) => (v ? ordinal(v) : '–') },
@@ -83,17 +87,23 @@ export async function render() {
   const drawOdds = () => { about.textContent = how + (goal === 'playoff_odds' ? '' : CUP); byDate.replaceChildren(oddsByDate(history, rows, goal, app.follow) ?? ''); cards.replaceChildren(...groups.map(playoff)); };
   if (goal) drawOdds();
 
+  const places = !regular ? null : card('Where each team could finish', h('p', { class: 'soft' }, groups.length > 1 ? 'Chance of each place in the conference. The top four make the playoffs.' : 'Chance of each place.'),
+    h('div', { class: 'grid two' }, groups.map((g) => placesTable(rows.filter((r) => r.conference === g), g === 'League' ? 'Standings' : `${g}ern Conference`))));
+
   const box = h('div');
   const withProj = list.filter((p) => p.projection);
   const cols = (k) => [{ key: 'name', label: 'Player', name: true, cell: playerLink, raw: (p) => p.name }, { key: 'now', label: 'Now', wide: true, get: (p) => p.projection[k].now }, { key: 'final', label: 'Total', long: 'Projected season total', get: (p) => p.projection[k].now + p.projection[k].mid },
     { key: 'range', label: '80% range', fixed: true, get: (p) => `${p.projection[k].now + p.projection[k].low} to ${p.projection[k].now + p.projection[k].high}` }];
+  // A round number she could still reach, and how likely that is.
+  const nextUp = (k) => ({ key: 'next', label: 'Next milestone', long: 'Next round number she could reach this season, and the chance she does', wide: true, get: (p) => p.projection[k].next_up?.chance,
+    cell: (p) => { const m = p.projection[k].next_up; return m ? `${m.target}: ${fmt.odds(m.chance)}` : '–'; } });
   let stat = 'points', who = 'all';
   const drawPlayers = () => {
     const k = stat, shown = withProj.filter((p) => who === 'all' || (who === 'rookies' ? p.rookie : p.group === who));
     const end = (p, q) => p.projection[k].now + p.projection[k][q];
     const max = Math.max(1, ...shown.map((p) => end(p, 'high')));
     box.replaceChildren(shown.length ? table({ rows: shown, limit: 15, sort: 'final', caption: `Projected final ${k}`,
-      cols: [...cols(k), { key: 'bar', label: 'Range', fixed: true, left: true, cell: (p) => h('div', { style: 'width:min(38vw,320px)' }, range(end(p, 'low'), end(p, 'mid'), end(p, 'high'), max, p.name)) }] }) : h('p', { class: 'soft' }, 'No players match.'),
+      cols: [...cols(k), nextUp(k), { key: 'bar', label: 'Range', fixed: true, left: true, cell: (p) => h('div', { style: 'width:min(38vw,320px)' }, range(end(p, 'low'), end(p, 'mid'), end(p, 'high'), max, p.name)) }] }) : h('p', { class: 'soft' }, 'No players match.'),
       shown.length ? h('div', { style: 'margin-top:12px' }, csvButton(`pwhl-projections-${k}`, cols(k), shown)) : null);
   };
   drawPlayers();
@@ -102,7 +112,8 @@ export async function render() {
     h('div', { class: 'titles' }, h('h1', null, 'Predictions'), h('p', { class: 'lead' }, regular ? `We play out the rest of the season ${many(k.season_sims)} times. Each percentage is how often that result came up.` : 'Win odds for the playoffs.')),
     h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Next games'), app.analyst ? h('div', { class: 'controls' }, modelSelect('win', 'pick-win', 'Win odds model')) : null, gamesBox, more),
     !goal ? null : h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Playoff predictions'), app.analyst ? h('div', { class: 'controls' }, modelSelect('playoffs', 'pick-playoffs', 'Playoff model')) : null,
-      GOALS.length > 1 ? choices('Show the odds to', GOALS, goal, (v) => { goal = v; drawOdds(); }) : null, app.analyst ? about : null, cards, byDate),
+      GOALS.length > 1 ? choices('Show the odds to', GOALS, goal, (v) => { goal = v; drawOdds(); }) : null, app.analyst ? about : null, cards, places, byDate),
+    stakesCard(outlook, games, 8, true), whatIfCard(rows, games, outlook),
     !regular ? null : card('Player predictions', h('p', { class: 'prose' }, howPlayers), app.analyst ? h('div', { class: 'controls' }, modelSelect('projection', 'pick-projection', 'Player model')) : null, choices('Projected', [['points', 'Points'], ['goals', 'Goals'], ['assists', 'Assists']], 'points', (v) => { stat = v; drawPlayers(); }),
       choices('Players', [['all', 'Everyone'], ['F', 'Forwards'], ['D', 'Defenders'], ['rookies', 'Rookies']], 'all', (v) => { who = v; drawPlayers(); }), box),
     recordCard(record, games, { analyst: app.analyst, model: picked('win').name })

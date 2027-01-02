@@ -90,6 +90,40 @@ summarise_draws <- function(projected) {
   )
 }
 
+# The default projection: half of its draws come from the gamma-Poisson model and
+# half from the regression. The two make different mistakes, and together they
+# beat either one in tests on two seasons (benchmarks/projections.R).
+pool_projections <- function(a, b) {
+  half <- \(x) x[seq_len(length(x) %/% 2)]
+  other <- b$draws[match(paste(a$player_id, a$stat), paste(b$player_id, b$stat))]
+  stopifnot(!map_lgl(other, is.null))
+  a |>
+    select(-median, -mean) |>
+    mutate(draws = map2(draws, other, \(x, y) c(half(x), half(y)))) |>
+    summarise_draws()
+}
+
+# The next round number a player could reach, and her chance of reaching it. A
+# number she is almost sure to reach is passed over for the one after it.
+next_milestone <- function(now, draws, step) {
+  targets <- (now %/% step + 1:4) * step
+  chance <- map_dbl(targets, \(t) mean(now + draws >= t))
+  i <- which(chance < 0.95)[1]
+  if (is.na(i)) i <- length(targets)
+  list(target = targets[i], chance = chance[i])
+}
+milestone_steps <- c(goals = 5, assists = 5, points = 10)
+
+# Were the milestone chances right? Groups them and compares with what happened.
+check_milestones <- function(tested) {
+  tested |>
+    mutate(pmap(list(so_far, draws, milestone_steps[stat]), \(now, x, step) as_tibble(next_milestone(now, x, step))) |> list_rbind()) |>
+    mutate(reached = so_far + actual >= target, bin = cut(chance, c(-1, 0.02, 0.1, 0.25, 0.5, 0.75, 1))) |>
+    summarise(n = n(), predicted = mean(chance), observed = mean(reached), .by = bin) |>
+    arrange(bin) |>
+    select(-bin)
+}
+
 # What each player really did after the projection date.
 add_actual <- function(projected, games, season, as_of) {
   actual <- games |>

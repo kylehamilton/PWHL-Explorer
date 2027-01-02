@@ -113,6 +113,14 @@ clean_shots <- function(events) {
                 sum(seconds_goal < seconds & scorer != team_id, na.rm = TRUE), .by = row) |>
     mutate(lead = pmax(pmin(lead, 3), -3))
 
+  # Some penalty shots are also listed as ordinary shots, up to a second apart.
+  penalty_shots <- events |>
+    filter(event == "shot") |>
+    inner_join(filter(events, event == "penaltyshot") |> select(game_id, player_id, taken = seconds),
+               by = c("game_id", "player_id"), relationship = "many-to-many") |>
+    filter(abs(seconds - taken) <= 2) |>
+    pull(row)
+
   events |>
     filter(event %in% c("shot", "blocked_shot", "faceoff", "hit"), !is.na(seconds)) |>
     left_join(goals, by = c("game_id", "player_id", "seconds"), multiple = "first") |>
@@ -120,7 +128,7 @@ clean_shots <- function(events) {
       empty_net = if_else(event == "shot", coalesce(goal_empty_net, FALSE) | is.na(goalie_id), empty_net),
       # About 2% of shots are recorded at the wrong end. They score as often as
       # close-range shots do, so they are direction errors, not long bombs.
-      # Turn them around before measuring puck movement or side changes.
+      # Turn them around before measuring movement or side changes.
       wrong_end = event == "shot" & !empty_net & x_att < -25,
       across(c(x_att, y_att, x_home, y_home), \(v) if_else(wrong_end, -v, v))
     ) |>
@@ -137,12 +145,20 @@ clean_shots <- function(events) {
     mutate(
       rebound = coalesce(last_event == "shot" & last_team == team_id & gap <= 3, FALSE),
       quick = coalesce(gap <= 4, FALSE) & !rebound,
-      # Feet per second from the last event to this shot. Capped, because the
-      # clock is in whole seconds.
-      puck_speed = coalesce(pmin(moved / pmax(gap, 1), 60), 0),
+      # Feet per second between where the last event and this shot were recorded.
+      # It is not the speed of the puck: nobody tracks that, and the clock is in
+      # whole seconds, which is why it is capped.
+      event_speed = coalesce(pmin(moved / pmax(gap, 1), 60), 0),
       side_change = coalesce(rebound & sign(y_home) * sign(last_y) == -1, FALSE),
       behind_net = x_att > 89,
-      outside_zone = x_att < 25
+      outside_zone = x_att < 25,
+      # The feed measures shots from the far half to the nearer net, which is the
+      # wrong one. Measure every shot to the net it was aimed at.
+      distance = sqrt((89 - x_att)^2 + y_att^2),
+      angle = atan2(abs(y_att), 89 - x_att) * 180 / pi,
+      penalty_shot = row %in% penalty_shots,
+      # xG covers shots on a goalie in open play.
+      modeled = !empty_net & !penalty_shot
     ) |>
     select(-goal_empty_net, -last_y, -moved) |>
     left_join(lead, by = "row")

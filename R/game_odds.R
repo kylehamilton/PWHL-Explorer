@@ -133,7 +133,9 @@ win_odds <- function(schedule, season, elo, ratings, inputs, regression, goal_dr
 # play_with_ratings (below), play_with_elo (elo.R) or play_with_goal_model (bayes.R).
 # playoffs: real playoff games from playoff_games(). With it, every simulated
 # season goes on to a champion. Without it, the season stops at the standings.
-simulate_season <- function(table, schedule, season, play_game, n = settings$n_season_sims, playoffs = NULL) {
+# watch: how many of the next games to follow. Their effect on the playoff race
+# comes back as the "stakes" attribute.
+simulate_season <- function(table, schedule, season, play_game, n = settings$n_season_sims, playoffs = NULL, watch = 0) {
   left <- filter(schedule, season == .env$season, !final, game_type == "regular") |> arrange(date, game_id)
   ids <- table$team_id
   stopifnot(all(c(left$home_id, left$away_id) %in% ids))
@@ -142,11 +144,14 @@ simulate_season <- function(table, schedule, season, play_game, n = settings$n_s
   rw <- start(table$rw)
   wins <- start(table$rw + table$otw + table$sow)
   gd <- start(table$gf - table$ga)
+  watch <- min(watch, nrow(left))
+  home_won <- matrix(FALSE, n, watch)
 
   for (i in seq_len(nrow(left))) {
     h <- as.character(left$home_id[i])
     a <- as.character(left$away_id[i])
     g <- play_game(h, a)
+    if (i <= watch) home_won[, i] <- g$home
     pts[h, ] <- pts[h, ] + if_else(g$home, if_else(g$late, 2, 3), if_else(g$late, 1, 0))
     pts[a, ] <- pts[a, ] + if_else(g$home, if_else(g$late, 1, 0), if_else(g$late, 2, 3))
     rw[h, ] <- rw[h, ] + (g$home & !g$late)
@@ -177,13 +182,42 @@ simulate_season <- function(table, schedule, season, play_game, n = settings$n_s
     team_id = ids,
     playoff_odds = rowMeans(place <= 4),
     first_odds = rowMeans(place == 1),
+    # The top two in each group open the playoffs at home.
+    home_ice_odds = rowMeans(place <= 2),
+    place_odds = map(seq_along(ids), \(i) tabulate(place[i, ], nbins = max(table(table$conference))) / n),
     points_mean = rowMeans(pts),
     points_median = apply(pts, 1, median),
     points_low = apply(pts, 1, quantile, 0.1, type = 1),
     points_high = apply(pts, 1, quantile, 0.9, type = 1)
   )
-  if (is.null(playoffs)) return(odds)
-  left_join(odds, simulate_playoffs(place, key, table$conference, play_game, playoffs), by = "team_id")
+  if (!is.null(playoffs)) {
+    odds <- left_join(odds, simulate_playoffs(place, key, table$conference, play_game, playoffs), by = "team_id")
+  }
+  if (watch) attr(odds, "stakes") <- game_stakes(left[seq_len(watch), ], home_won, place <= 4, ids)
+  odds
+}
+
+# What each of the next games is worth: a team's playoff odds in the simulated
+# seasons where it wins, less the odds in those where it loses. stakes is the
+# average for the two teams. error is the largest standard error from the number
+# of simulations, for either team.
+game_stakes <- function(games, home_won, made, ids) {
+  map(seq_len(nrow(games)), \(i) {
+    won <- home_won[, i]
+    swing <- \(team, win) {
+      here <- made[match(team, ids), ]
+      a <- mean(here[win])
+      b <- mean(here[!win])
+      c(if_win = a, if_lose = b, error = sqrt(a * (1 - a) / sum(win) + b * (1 - b) / sum(!win)))
+    }
+    h <- swing(games$home_id[i], won)
+    a <- swing(games$away_id[i], !won)
+    tibble(id = games$game_id[i], home_if_win = h[["if_win"]], home_if_lose = h[["if_lose"]],
+           away_if_win = a[["if_win"]], away_if_lose = a[["if_lose"]],
+           stakes = (h[["if_win"]] - h[["if_lose"]] + a[["if_win"]] - a[["if_lose"]]) / 2,
+           error = max(h[["error"]], a[["error"]]))
+  }) |>
+    list_rbind()
 }
 
 # Ratings are uncertain, so each simulated season draws its own set.

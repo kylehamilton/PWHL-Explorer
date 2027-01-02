@@ -61,14 +61,16 @@ for (const t of read(`${season}/teams`)) {
   const odds = t.playoff_odds == null ? '' : ` Playoff odds: ${t.playoff_odds > 0.99 ? 'over 99' : t.playoff_odds < 0.01 ? 'under 1' : Math.round(t.playoff_odds * 100)}%.`;
   page(`team-${t.id}`, teams.get(t.id).name, t.gp ? `${plural(t.points, 'point')} from ${plural(t.gp, 'game')} in ${label}, ${ordinal(t.rank)} in the ${t.conference === 'League' ? 'league' : t.conference}.${odds}` : `The ${label} season has not started for this team.`);
 }
-for (const g of read(`${season}/games`).filter((x) => x.final)) {
+for (const g of read(`${season}/games`)) {
   const [away, home] = [teams.get(g.away).city, teams.get(g.home).city];
-  page(`game-${g.id}`, `${away} ${g.away_score}, ${home} ${g.home_score}`, `Play-by-play replay with every shot, ${day(g.date)}.`);
+  if (g.final) page(`game-${g.id}`, `${away} ${g.away_score}, ${home} ${g.home_score}`, `Play-by-play replay with every shot, ${day(g.date)}.`);
+  else page(`game-${g.id}`, `${away} at ${home}`, `Win odds, likely scores and what is at stake, ${day(g.date)}.`);
 }
 
 const index = `${root}/index.html`, html = readFileSync(index, 'utf8');
 const block = `<!-- share -->
 <meta name="site-url" content="${esc(site)}">
+<link rel="canonical" href="${esc(site)}">
 ${tags('PWHL Explorer', 'Player statistics, shot maps, game replays and projections for the Professional Women\u2019s Hockey League, updated daily.', site)}
 <!-- /share -->`;
 if (!/<!-- share -->[^]*<!-- \/share -->/.test(html)) throw new Error('index.html has lost its share comments.');

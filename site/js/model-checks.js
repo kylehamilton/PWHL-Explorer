@@ -1,7 +1,7 @@
 // Model checks: what each model assumes, whether it holds, and the plots.
 // Statuses come from model_checks.json, so they update when the models are refit.
 import { h, fmt, table, choices, dataTable, plural } from './ui.js';
-import { load, seasonLabel } from './data.js';
+import { app, load, seasonLabel } from './data.js';
 import { plot, niceTicks } from './charts.js';
 import { modelName, picked } from './models.js';
 
@@ -47,7 +47,7 @@ function xg(c) {
       () => dataTable(null, [{ key: 'distance', label: 'Feet', name: true, cell: (r) => fmt.n(r.distance) }, { key: 'residual', label: 'Error', get: (r) => fmt.signN(+(r.residual * 100).toFixed(1)) + '%' }, { key: 'band', label: 'Band', get: (r) => '±' + fmt.d1(r.band * 100) + '%' }], c.distance)],
       ['Goals above xG by home rink', 'Bars should cross zero.', () => {
         const m = Math.ceil(Math.max(...c.rinks.map((r) => Math.abs(r.per_100) + r.margin)));
-        return plot({ x: [0.3, c.rinks.length + 0.7], y: [-m, m], xt: c.rinks.map((r, i) => [i + 1, r.city.slice(0, 1)]), yt: [[-m, fmt.signN(-m)], [0, '0'], [m, '+' + m]], xLabel: 'Rink (first letter of the city)', lines: [[[0.3, 0], [c.rinks.length + 0.7, 0]]],
+        return plot({ x: [0.3, c.rinks.length + 0.7], y: [-m, m], xt: c.rinks.map((r, i) => [i + 1, [...app.teams.values()].find((t) => t.city === r.city)?.abbr || r.city.slice(0, 3)]), yt: [[-m, fmt.signN(-m)], [0, '0'], [m, '+' + m]], xLabel: 'Home team', lines: [[[0.3, 0], [c.rinks.length + 0.7, 0]]],
           label: `Goals above expected per 100 shots at each home rink. ${c.rinks.length - odd.length} of ${c.rinks.length} ranges include zero.`,
           dots: c.rinks.map((r, i) => ({ x: i + 1, y: r.per_100, low: r.per_100 - r.margin, high: r.per_100 + r.margin, miss: !r.crosses_zero })), tips: (d, i) => [c.rinks[i].city, [`${fmt.sign(d.y)} goals per 100 shots`, `${c.rinks[i].n} shots`]] });
       }, () => dataTable(null, [{ key: 'city', label: 'Rink', name: true }, { key: 'per_100', label: 'Per 100 shots', fmt: fmt.sign }, { key: 'margin', label: 'Margin', get: (r) => '±' + fmt.d1(r.margin) }, { key: 'n', label: 'Shots' }], c.rinks)]

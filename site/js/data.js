@@ -31,6 +31,8 @@ function swap(node, on) {
   return node;
 }
 
+// Big files come in two sizes: the default models only, and every model (-all).
+const TWO_SIZES = /\/(players|scores)\.json$/;
 const cache = new Map();
 export function load(path, xg) {
   // A shared rating is local to its player list, including in fan mode.
@@ -38,7 +40,7 @@ export function load(path, xg) {
   if (!cache.has(key)) {
     const on = picked();
     if (xg !== undefined) { on.delete(app.picks.xg); if (xg) on.add(xg); }
-    cache.set(key, fetch('data/' + path).then((r) => {
+    cache.set(key, fetch('data/' + (on.size ? path.replace(TWO_SIZES, '/$1-all.json') : path)).then((r) => {
       if (!r.ok) throw new Error(path + ' did not load (' + r.status + ')');
       return r.json();
     }).then((x) => swap(x, on)).catch((e) => { cache.delete(key); throw e; }));

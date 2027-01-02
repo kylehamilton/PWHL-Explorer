@@ -64,8 +64,11 @@ jobs:
         timeout-minutes: 15
         run: Rscript slotwork.R
 
-      - name: Check data pipeline
-        run: Rscript tests/regression.R
+      - name: Check the statistics, the pipeline and the published files
+        run: |
+          Rscript tests/statistics.R
+          Rscript tests/regression.R
+          Rscript tests/data.R
 
       - name: Save changes
         run: |

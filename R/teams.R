@@ -49,11 +49,19 @@ team_results <- function(d) {
 }
 
 # Order teams by the league's tiebreakers: points, fewer games, regulation wins,
-# regulation plus overtime wins, all wins, goal difference, goals for.
-# (The head-to-head step is left out. It comes after all wins.)
-rank_teams <- function(tbl) {
-  arrange(tbl, desc(points), gp, desc(rw), desc(rw + otw), desc(rw + otw + sow),
-          desc(gf - ga), desc(gf))
+# regulation plus overtime wins, all wins, points in games between the teams
+# that are still level, goal difference, goals for. games: one row per team and
+# game, as from team_results().
+rank_teams <- function(tbl, games) {
+  tbl |>
+    mutate(head_to_head = if (n() > 1) {
+      map_int(team_id, \(t) sum(games$points[games$team_id == t & games$opponent_id %in% team_id]))
+    } else {
+      0L
+    }, .by = c(points, gp, rw, otw, sow)) |>
+    arrange(desc(points), gp, desc(rw), desc(rw + otw), desc(rw + otw + sow), desc(head_to_head),
+            desc(gf - ga), desc(gf)) |>
+    select(-head_to_head)
 }
 
 standings <- function(results, schedule = NULL) {
@@ -91,6 +99,6 @@ standings <- function(results, schedule = NULL) {
     left_join(select(teams, team_id, conference), by = "team_id") |>
     mutate(conference = if_else(season >= first_conference_season, conference, "League")) |>
     group_split(season, conference) |>
-    map(\(g) mutate(rank_teams(g), rank = row_number())) |>
+    map(\(g) mutate(rank_teams(g, filter(results, season == g$season[1], game_type == "regular")), rank = row_number())) |>
     list_rbind()
 }

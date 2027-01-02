@@ -1,6 +1,7 @@
-// Opens every kind of page in Chrome, in fan view on a phone with a team followed,
-// and in analyst mode on a desktop. Fails on a script error, a page that did not load, a
-// missing number shown as text, or a page wider than the screen.
+// Opens every kind of page in Chrome on a phone, a tablet and a desktop, light and dark,
+// in fan view with a team followed and in analyst mode. Fails on a script error, a page
+// that did not load, a missing number shown as text, a page wider than the screen, or
+// text, buttons and headings that are hard to read or use.
 // Needs Chrome or Edge. Set CHROME to its path if it is not found.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +15,8 @@ const read = (path) => JSON.parse(readFileSync(`site/data/${path}.json`, 'utf8')
 const meta = read('meta'), now = meta.season, past = meta.seasons.find((s) => s.id !== now)?.id;
 const last = (list) => list.filter((g) => g.final).at(-1)?.id;
 const PAGES = ['league', 'players', `player-${read(now + '/players')[0].id}`, 'compare', 'goalies', `goalie-${read(now + '/goalies')[0].id}`,
-  'teams', `team-${read(now + '/teams')[0].id}`, 'games', `game-${last(read(now + '/games'))}`, 'goals', 'predictions', 'methods',
+  'teams', `team-${read(now + '/teams')[0].id}`, 'matchup', `matchup-${read(now + '/teams').slice(-2).map((t) => t.id).join('-')}`, 'games', `game-${last(read(now + '/games'))}`,
+  ...read(now + '/games').filter((g) => !g.final).slice(0, 1).map((g) => `game-${g.id}`), 'goals', 'predictions', 'methods',
   ...(past ? [`league-s${past}`, `player-${read(past + '/players')[0].id}-s${past}`, `team-${read(past + '/teams')[0].id}-s${past}`,
     `game-${last(read(past + '/games'))}-s${past}`, `predictions-s${past}`] : [])];
 
@@ -93,7 +95,36 @@ const LOOK = `(async () => {
     odd: (main.textContent.match(/\\b(NaN|undefined|null|Infinity)\\b|\\[object/) || [''])[0], length: main.textContent.length };
 })()`;
 
-for (const [name, width, height, analyst] of [['fan view on a phone', 390, 844, false], ['analyst mode on a desktop', 1280, 900, true]]) {
+// Runs in the page too: text contrast, the size of buttons and links, the order of headings,
+// and names for controls and pictures. Links inside a sentence may be smaller (WCAG 2.2, 2.5.8).
+const ACCESS = `(() => {
+  const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }), seen = new Map();
+  const color = (s) => { if (!seen.has(s)) { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = s; ctx.fillRect(0, 0, 1, 1); seen.set(s, [...ctx.getImageData(0, 0, 1, 1).data]); } return seen.get(s); };
+  const over = (top, under) => under.map((v, i) => v * (1 - top[3] / 255) + top[i] * top[3] / 255);
+  const light = (c) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const behind = (el) => { const layers = []; for (let e = el; e; e = e.parentElement) { const c = color(getComputedStyle(e).backgroundColor); if (c[3]) layers.push(c); if (c[3] === 255) break; } return layers.reduceRight((under, c) => over(c, under), [255, 255, 255]); };
+  const shown = (e) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }), what = (e) => e.tagName.toLowerCase() + ' "' + (e.textContent || e.ariaLabel || '').trim().slice(0, 30) + '"', wrong = new Set();
+  for (const e of document.body.querySelectorAll('*')) {
+    if (e.closest('svg,[hidden],[disabled]') || !shown(e)) continue;
+    const style = getComputedStyle(e);
+    if ([...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) {
+      const under = behind(e), [a, b] = [light(over(color(style.color), under)), light(under)].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05), size = parseFloat(style.fontSize);
+      if (ratio < (size >= 24 || (size >= 18.66 && +style.fontWeight >= 700) ? 3 : 4.5) - 0.01) wrong.add('contrast ' + ratio.toFixed(2) + ' ' + what(e));
+    }
+    const box = e.getBoundingClientRect();
+    if (e.matches('a[href],button,select,input') && box.width && style.display !== 'inline' && (box.height < 23.5 || box.width < 23.5)) wrong.add('small ' + Math.round(box.width) + 'x' + Math.round(box.height) + ' ' + what(e));
+    if (e.matches('button,a[href]') && !(e.textContent.trim() || e.ariaLabel || e.title)) wrong.add('no name ' + e.outerHTML.slice(0, 80));
+    if (e.matches('select,input') && !(e.ariaLabel || e.labels?.length || e.getAttribute('aria-labelledby'))) wrong.add('no label ' + e.outerHTML.slice(0, 80));
+  }
+  for (const p of document.querySelectorAll('main svg')) if (shown(p) && !p.closest('[aria-hidden=true]') && !p.getAttribute('aria-label')) wrong.add('picture with no description');
+  const levels = [...document.querySelectorAll('main :is(h1,h2,h3,h4)')].filter(shown).map((x) => +x.tagName[1]);
+  if (levels.filter((v) => v === 1).length !== 1) wrong.add('not one main heading');
+  if (levels.some((v, i) => i && v - levels[i - 1] > 1)) wrong.add('a heading level is skipped');
+  return [...wrong];
+})()`;
+
+for (const [name, width, height, analyst, look] of [['fan view on a phone', 390, 844, false, 'light'], ['analyst mode on a desktop', 1280, 900, true, 'dark'],
+  ['fan view on a tablet', 768, 1024, false, 'dark'], ['analyst mode on a narrow screen', 320, 640, true, 'light']]) {
   test(name, { skip, timeout: 180000 }, async (t) => {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
@@ -101,7 +132,7 @@ for (const [name, width, height, analyst] of [['fan view on a phone', 390, 844, 
     await go('Runtime.enable');
     await go('Page.enable');
     await go('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
-    await go('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('analyst', '${analyst ? 'yes' : 'no'}'); ${analyst ? '' : `localStorage.setItem('follow', '${read(now + '/teams')[0].id}');`} } catch {}` });
+    await go('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('look', '${look}'); localStorage.setItem('analyst', '${analyst ? 'yes' : 'no'}'); ${analyst ? '' : `localStorage.setItem('follow', '${read(now + '/teams')[0].id}');`} } catch {}` });
     for (const page of PAGES.filter((p) => analyst || p !== 'methods')) {
       await t.test(page, async () => {
         problems.length = 0;
@@ -116,6 +147,8 @@ for (const [name, width, height, analyst] of [['fan view on a phone', 390, 844, 
         assert.equal(seen.odd, '', `the page shows "${seen.odd}"`);
         assert.ok(seen.length > 60, 'the page is almost empty');
         assert.ok(seen.wide <= 1, `${seen.wide} pixels wider than the screen`);
+        const access = await go('Runtime.evaluate', { expression: ACCESS, returnByValue: true });
+        assert.deepEqual(access.result.value, [], access.exceptionDetails?.exception?.description);
       });
     }
     await send('Target.closeTarget', { targetId });

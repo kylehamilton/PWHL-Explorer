@@ -102,6 +102,7 @@ main:focus,h1:focus{outline:none}
 .menu-button{display:none;min-height:44px;border:1px solid rgba(255,255,255,.6);border-radius:4px;background:transparent;color:#fff;font:600 16px Barlow,sans-serif;padding:0 14px;cursor:pointer}
 .menu-button[aria-expanded=true]{background:#fff;color:#1B1429}
 .search-button svg{display:none}
+@media(min-width:761px) and (max-width:1100px){.brand{flex:1}.top-tools{order:1}#nav{order:2;flex:1 0 100%}}
 @media(max-width:760px){
   .top-row{padding:6px 16px;gap:0 10px;position:relative}
   .brand{font-size:22px;margin-right:auto}
@@ -130,7 +131,7 @@ main{max-width:1280px;margin:0 auto;padding:28px 24px 40px;display:flex;flex-dir
 .titles{display:flex;flex-direction:column;gap:8px}
 .card{background:var(--card);border-radius:6px;padding:20px;display:flex;flex-direction:column;gap:14px}
 .card.team{background:var(--dark);color:#fff}
-:root[data-look=dark] :is(.card.team,.portrait,.team-card h3){outline:1px solid rgba(255,255,255,.14);outline-offset:-1px}
+:root[data-look=dark] :is(.card.team,.portrait,.team-card h2){outline:1px solid rgba(255,255,255,.14);outline-offset:-1px}
 .card.team a:not(.btn){color:#fff}
 .card.team :focus-visible{outline-color:#fff}
 .head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
@@ -168,7 +169,9 @@ img.portrait{padding:0;background:var(--faint)}
 .stats dd{font:700 44px/1 var(--head)}
 .badge{flex:none;display:inline-block;width:14px;height:14px;border-radius:50%}
 .badge.big{width:30px;height:30px}
-.who{display:inline-flex;align-items:center;gap:8px}
+/* Links and sort buttons are at least 24 pixels each way, as WCAG 2.2 asks. */
+.who{display:inline-flex;align-items:center;gap:8px;min-height:24px}
+:is(.card,section,.leaders li)>a:not(.btn,.team-card){min-height:24px}
 .meter{display:flex;flex-direction:column;gap:5px}
 .meter .row{display:flex;justify-content:space-between;gap:12px}
 .meter .row span:last-child{text-align:right;color:var(--soft)}
@@ -188,12 +191,13 @@ table{width:100%;border-collapse:separate;border-spacing:0}
 caption{text-align:left;color:var(--soft);font-size:15px;padding-bottom:6px}
 th,td{padding:9px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 thead th{border-bottom:2px solid var(--ink);font-weight:600;vertical-align:bottom}
+tr:has(.sort)>th:not(:has(.sort)){padding-bottom:11px}
 tbody tr:last-child>*{border-bottom:0}
 .l{text-align:left}
 th.name{position:sticky;left:0;background:var(--card);text-align:left;font-weight:600;z-index:1}
 tr>:last-child{padding-right:14px}
 .wrap td,.wrap th{white-space:normal;vertical-align:top}
-.sort{all:unset;cursor:pointer;position:relative;display:inline-flex;align-items:center;min-height:28px}
+.sort{all:unset;cursor:pointer;position:relative;display:inline-flex;align-items:center;justify-content:inherit;min-height:28px;min-width:24px}
 .sort:focus-visible{outline:3px solid var(--link);outline-offset:2px}
 .sort::after{content:"";position:absolute;top:50%;margin-top:-4px;right:-11px;border:4px solid transparent;opacity:0}
 td:not(.l)+td.l,th:not(.l):not(.name)+th.l{padding-left:24px}
@@ -266,7 +270,7 @@ a.game:hover{box-shadow:0 0 0 2px var(--ink);color:var(--ink)}
 .board .s{font:700 clamp(40px,9vw,64px)/1 var(--head);text-align:center;white-space:nowrap}
 .board .c{text-align:center;font-size:15px}
 .feed{position:relative;list-style:none;padding:0;max-height:440px;overflow:auto;display:flex;flex-direction:column}
-.feed button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:64px 14px minmax(0,1fr);gap:10px;align-items:start;width:100%;padding:9px 6px;border-bottom:1px solid var(--rule)}
+.feed button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:72px 14px minmax(0,1fr);gap:10px;align-items:start;width:100%;padding:9px 6px;border-bottom:1px solid var(--rule)}
 .feed button:hover{background:var(--hover)}
 .feed button:focus-visible{outline:3px solid var(--link);outline-offset:-3px}
 .feed .badge{margin-top:4px}
@@ -280,7 +284,7 @@ a.game:hover{box-shadow:0 0 0 2px var(--ink);color:var(--ink)}
 .teams-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:16px}
 .team-card{border-radius:6px;overflow:hidden;background:var(--card);color:var(--ink);text-decoration:none;display:flex;flex-direction:column}
 .team-card:hover{box-shadow:0 0 0 2px var(--ink);color:var(--ink)}
-.team-card h3{padding:14px 16px 16px;color:#fff;font:700 25px/1.2 var(--head)}
+.team-card h2{padding:14px 16px 16px;color:#fff;font:700 25px/1.2 var(--head)}
 .team-card p{padding:12px 16px}
 .range{position:relative;height:22px}
 .range .track2{position:absolute;inset:9px 0 auto;height:4px;background:var(--faint);border-radius:2px}
@@ -291,6 +295,19 @@ a.game:hover{box-shadow:0 0 0 2px var(--ink);color:var(--ink)}
 .intervals{list-style:none;padding:0;display:flex;flex-direction:column;gap:4px}
 .intervals li{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 4em;gap:4px 12px;align-items:center;position:relative}
 .intervals b{font-weight:600;text-align:right}
+/* Shading behind a bar: how far luck alone can move the number. */
+.luck{position:absolute;top:-2px;bottom:-2px;background:var(--faint);border-radius:3px}
+.luck-key{width:20px;height:12px;border-radius:3px;background:var(--faint);box-shadow:inset 0 0 0 1px var(--control);flex:none}
+/* A table cell shaded by its own number. */
+.heat{display:inline-block;min-width:3.2em;padding:3px 5px;border-radius:3px;text-align:right}
+:is(td,th):has(>.heat){padding-left:3px;padding-right:3px}th>.heat{padding-top:0;padding-bottom:0}
+@media(max-width:600px){.heat{min-width:2.4em;padding:3px 2px;font-size:14px}:is(td,th):has(>.heat){padding-left:1px;padding-right:1px}tr:has(>td>.heat)>th.name{padding-left:0;padding-right:4px}}
+.versus{display:flex;justify-content:space-between;gap:16px}
+.versus div{display:flex;flex-direction:column;gap:4px}.versus div:last-child{align-items:flex-end}
+.versus b{font:700 clamp(40px,8vw,56px)/1 var(--head)}
+.meter .duel{align-items:baseline}.meter .duel>*{flex:1}.meter .duel b{font-weight:600;display:flex;align-items:center;gap:6px;white-space:nowrap}.meter .duel>span{text-align:center}.meter .duel b:last-child{justify-content:flex-end}
+.what-if{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px 16px}
+.what-if .field{justify-content:space-between}
 .range .ref{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--control)}
 .formula{font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;background:var(--ice);border-radius:4px;padding:10px 12px}
 .model{display:flex;flex-direction:column;gap:6px;max-width:62em}
@@ -332,4 +349,11 @@ a.game:hover{box-shadow:0 0 0 2px var(--ink);color:var(--ink)}
   .head>.field{flex:1 1 100%}.head>.field>*{width:100%}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-@media print{.top-tools,.in-use,.controls,.btns,.stepper button{display:none}body{background:#fff}}
+/* Print the page's content, in dark ink, with nothing cut off. */
+@media print{
+  :root,:root[data-look=dark]{color-scheme:light;--ink:#1B1429;--soft:#544A68;--rule:#D3CCDE;--faint:#E4DFEC;--ice:#fff;--card:#fff;--control:#857A98;--dot-ring:#fff}
+  .top,.in-use,.controls,.btns,.share,.skip,#tip,.stepper,.scroller::after,input[type=range]{display:none!important}
+  main{display:block;max-width:none;padding:0}main>*{margin-bottom:18px}
+  .card{padding:0;break-inside:avoid-page}.card.team{padding:16px;print-color-adjust:exact;-webkit-print-color-adjust:exact}.scroll,.feed{overflow:visible!important;max-height:none!important}
+  .games.strip{display:grid;margin:0;padding:0}a{color:inherit}
+}

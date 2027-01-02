@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2D1457">
+<meta name="color-scheme" content="light dark">
 <title>PWHL Explorer</title>
 <meta name="description" content="Player statistics, shot maps, game replays and projections for the Professional Women's Hockey League, updated daily.">
 <!-- share -->
@@ -10,6 +12,42 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/style.css">
+<!-- Ask for every script at once. Otherwise the browser finds them one import at a time. -->
+<link rel="modulepreload" href="js/charts.js">
+<link rel="modulepreload" href="js/data.js">
+<link rel="modulepreload" href="js/follow.js">
+<link rel="modulepreload" href="js/form.js">
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="js/metrics.js">
+<link rel="modulepreload" href="js/model-checks.js">
+<link rel="modulepreload" href="js/models.js">
+<link rel="modulepreload" href="js/odds-history.js">
+<link rel="modulepreload" href="js/options.js">
+<link rel="modulepreload" href="js/outlook.js">
+<link rel="modulepreload" href="js/pages/compare.js">
+<link rel="modulepreload" href="js/pages/games.js">
+<link rel="modulepreload" href="js/pages/goalies.js">
+<link rel="modulepreload" href="js/pages/goals.js">
+<link rel="modulepreload" href="js/pages/league.js">
+<link rel="modulepreload" href="js/pages/matchup.js">
+<link rel="modulepreload" href="js/pages/methods.js">
+<link rel="modulepreload" href="js/pages/player.js">
+<link rel="modulepreload" href="js/pages/players.js">
+<link rel="modulepreload" href="js/pages/predictions.js">
+<link rel="modulepreload" href="js/pages/teams.js">
+<link rel="modulepreload" href="js/preview.js">
+<link rel="modulepreload" href="js/record.js">
+<link rel="modulepreload" href="js/schedule.js">
+<link rel="modulepreload" href="js/search.js">
+<link rel="modulepreload" href="js/share.js">
+<link rel="modulepreload" href="js/simulate.js">
+<link rel="modulepreload" href="js/slotwork.js">
+<link rel="modulepreload" href="js/theme.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/what-if.js">
+<link rel="modulepreload" href="js/win-line.js">
+<link rel="preload" href="data/meta.json" as="fetch" crossorigin>
+<link rel="preload" href="data/teams.json" as="fetch" crossorigin>
 <script>
 // Set light or dark before the page draws, so it does not flash.
 try { document.documentElement.dataset.look = localStorage.getItem('look') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch { /* private window */ }

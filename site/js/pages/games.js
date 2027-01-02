@@ -6,10 +6,12 @@ import { chart, niceTicks, shotName } from '../charts.js';
 import { loadRecord, pregame } from '../record.js';
 import { shareButton } from '../share.js';
 import { loadExtras, watchLink, goalVideo, extrasCard } from '../slotwork.js';
+import { preview } from '../preview.js';
+import { winCard } from '../win-line.js';
 
 const how = (g) => (g.status === 'Final' ? 'Final' : g.status.replace('Final SO', 'Final, shootout').replace(/Final OT(\d?)/, (_, n) => (n ? `Final, ${n} overtimes` : 'Final, overtime')));
 
-// A game as a small card. Finished games link to the replay.
+// A game as a small card. Finished games link to the replay, and others to a preview.
 export function gameCard(g) {
   const [a, b] = [team(g.away), team(g.home)];
   const side = (t, score, lost) => h('div', { class: 'side' + (lost ? ' lost' : '') }, h('span', { class: 'who' }, badge(t), t.city), score === null || score === undefined ? null : h('b', null, score));
@@ -19,7 +21,7 @@ export function gameCard(g) {
   }
   const p = g.home_win;
   const [ca, cb] = distinctColors([a, b]);
-  return h('div', { class: 'game' }, h('span', { class: 'soft small' }, startText(g)), side(a), side(b), app.tv?.get(g.id) ? h('span', { class: 'soft small' }, `On ${app.tv.get(g.id)}`) : null,
+  return h('a', { class: 'game', href: to('game', g.id) }, h('span', { class: 'soft small' }, startText(g)), side(a), side(b), app.tv?.get(g.id) ? h('span', { class: 'soft small' }, `On ${app.tv.get(g.id)}`) : null,
     p === undefined || p === null ? null : [h('div', { class: 'odds', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * (1 - p)}%;background:${ca}` }), h('i', { style: `width:${100 * p}%;background:${cb}` })),
       h('span', { class: 'small' }, `${a.city} ${fmt.pct(1 - p)}, ${b.city} ${Math.round(100 - Math.round((1 - p) * 100))}%`)]);
 }
@@ -50,8 +52,8 @@ const KINDS = [['shot', 'Shots', true], ['goal', 'Goals', true], ['blocked_shot'
 export function tell(e, g) {
   const t = team(e.team).city, who = e.player || 'Unknown';
   switch (e.event) {
-    case 'goal': { const help = [e.player_two, e.player_three].filter(Boolean); return `Goal, ${t}: ${who}${help.length ? `, from ${help.join(' and ')}` : ', unassisted'}${e.strength === 'pp' ? ' (power play)' : e.strength === 'sh' ? ' (short-handed)' : ''}${e.empty_net ? ' (empty net)' : ''}`; }
-    case 'shot': return `${shotName(e.type)}, ${t}: ${who}${e.xg !== null && app.analyst ? `, xG ${fmt.d2(e.xg)}` : ''}`;
+    case 'goal': { const help = [e.player_two, e.player_three].filter(Boolean); return `Goal, ${t}: ${who}${help.length ? `, from ${help.join(' and ')}` : ', unassisted'}${e.penalty_shot ? ' (penalty shot)' : e.strength === 'pp' ? ' (power play)' : e.strength === 'sh' ? ' (short-handed)' : ''}${e.empty_net ? ' (empty net)' : ''}`; }
+    case 'shot': return `${e.penalty_shot ? 'Penalty shot saved' : shotName(e.type)}, ${t}: ${who}${e.xg !== null && app.analyst ? `, xG ${fmt.d2(e.xg)}` : ''}`;
     case 'blocked_shot': return `Blocked shot, ${t}: ${who}${e.player_two ? `, blocked by ${e.player_two}` : ''}`;
     case 'hit': return `Hit, ${t}: ${who}${e.player_two ? ` on ${e.player_two}` : ''}`;
     // The feed lists the home player first. The team is the one that won.
@@ -132,8 +134,9 @@ export function buildBox(list, g) {
 }
 
 export async function renderOne({ ids: [id] }) {
-  const g = (await inSeason('games.json')).find((x) => x.id === id);
-  if (!g || !g.final) return { title: 'Game', view: [h('h1', null, 'No replay for this game'), h('p', { class: 'lead' }, g ? 'It has not been played yet.' : `It is not in ${seasonLabel(app.season)}.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: to('games') }, 'See all games'))] };
+  const games = await inSeason('games.json'), g = games.find((x) => x.id === id);
+  if (!g) return { title: 'Game', view: [h('h1', null, 'Game not found'), h('p', { class: 'lead' }, `It is not in ${seasonLabel(app.season)}.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: to('games') }, 'See all games'))] };
+  if (!g.final) return preview(g, games);
   const [all, record, extra] = await Promise.all([inSeason(`games/${id}.json`), loadRecord(), loadExtras(id)]);
   const events = all.filter((e) => e.t !== null);
   const [away, home] = [team(g.away), team(g.home)];
@@ -237,6 +240,8 @@ export async function renderOne({ ids: [id] }) {
     };
     timer = requestAnimationFrame(tick);
   };
+  let moveWin = () => {};
+  const win = winCard(events, g, { end, periods, colorOf: color, tell: (e) => tell(e, g), seek: (t) => { pause(); seek(t); }, onMove: (f) => { moveWin = f; f(state.t); } });
   const goals = events.filter((e) => e.event === 'goal');
   const jump = (d) => { pause(); const next = d > 0 ? goals.find((e) => e.t > state.t) : [...goals].reverse().find((e) => e.t < state.t); seek(next ? next.t : d > 0 ? end : 0); };
 
@@ -309,7 +314,7 @@ export async function renderOne({ ids: [id] }) {
     when.textContent = over ? how(g) : `${p} ${c}`;
     const line = (side) => `${plural(total(list, side, 'shots'), 'shot')}, ${fmt.d1(xgSum(list, side))} ${app.analyst ? 'xG' : 'expected goals'}`;
     leftNote.textContent = line(g.away); rightNote.textContent = line(g.home);
-    moveLine();
+    moveLine(); moveWin(state.t);
     boxNote.replaceChildren(...(over ? [finalNote] : [`Up to ${c} left in ${/^OT/.test(p) ? p : `the ${p} period`}. `, h('button', { type: 'button', class: 'linkish', onclick: () => { pause(); seek(end); } }, 'Show the full game')]));
     const changed = list.length !== shownCount;
     const out = expiredCount();
@@ -356,9 +361,9 @@ export async function renderOne({ ids: [id] }) {
           select('Speed', [[30, '30\u00d7'], [60, '60\u00d7'], [180, '180\u00d7']], 60, (v) => { state.speed = +v; }),
           select('Show events from', [['all', 'The whole game'], ['recent', 'The last five minutes']], 'all', (v) => { state.recent = v === 'recent'; redraw(); })),
         h('p', { class: 'soft small phone-hide' }, 'Keyboard: Space plays and pauses. \u2190 and \u2192 go to the previous and next goal. Hold Shift to move one minute.')),
-      h('div', { class: 'grid two' },
-        card('Expected goals by game time', h('p', { class: 'soft' }, 'Dots are goals. Select a spot to go to that time.'), race, h('ul', { class: 'key' }, key(cAway, away.city, true), key(cHome, home.city))),
-        card('Play-by-play', feed))),
+      h('div', { class: 'grid two' }, win,
+        card('Expected goals by game time', h('p', { class: 'soft' }, 'Dots are goals. Select a spot to go to that time.'), race, h('ul', { class: 'key' }, key(cAway, away.city, true), key(cHome, home.city)))),
+      card('Play-by-play', feed)),
     box: card('Box score', boxNote, choices('Show team', [[g.away, away.city], [g.home, home.city], [0, 'Both']], g.away, (v) => { state.boxTeam = v; drawBox(); }), boxWrap),
     lines: extrasCard(extra, g)
   };

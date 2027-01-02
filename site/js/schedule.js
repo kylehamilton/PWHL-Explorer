@@ -35,7 +35,7 @@ export function scheduleRank(sos, id) {
 // Clinch, elimination and playoff magic numbers, with 3 points for a win.
 // These are safe bounds. A tie on points does not count as clinched, and games
 // between rivals are not worked through, so a team can be in or out a little
-// before this says so. rank_teams skips head-to-head after all wins.
+// before this says so.
 // Early in the season every magic number is large and says little, so near
 // marks the ones worth showing: 30 points or fewer, or ten regulation wins.
 export const NEAR = 30;

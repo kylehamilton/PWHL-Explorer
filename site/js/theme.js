@@ -89,19 +89,24 @@ export function portrait(p, t) {
   return img;
 }
 
-// Two navy teams would look the same, so later teams fall back to their second
-// color, then to a spare one. Shapes differ too, so color is never the only clue.
+// Each team starts from the color of its badge. Two navy teams would look the same,
+// so one of them moves to its next color, and a spare color is the last resort.
+// Shapes differ too, so color is never the only clue.
 const SPARE = ['#1B57B8', '#C2480A', '#6B7A88', '#7A3FA0'];
 export function distinctColors(list) {
-  const used = [];
-  for (const t of list) {
-    const all = [t.main, t.goal, t.dark, t.pop, t.saved, ...SPARE];
-    const options = isDark() ? all.slice(0, -SPARE.length).map((c) => readable(c, 4)).sort((a, b) => strength(b) - strength(a)).concat(SPARE.map((c) => readable(c, 4))) : all.filter((c) => contrast(c, surface()) >= 3);
-    const pick = options.find((c) => used.every((u) => apart(c, u) >= 20)) ||
-      options.sort((a, b) => Math.min(...used.map((u) => apart(b, u))) - Math.min(...used.map((u) => apart(a, u))))[0];
-    used.push(pick);
-  }
-  return used;
+  const options = list.map((t) => {
+    const own = [t.dark, t.goal, t.main, t.pop, t.saved];
+    return [...new Set(isDark() ? own.map((c) => readable(c, 4)).sort((a, b) => strength(b) - strength(a)) : own.filter((c) => contrast(c, surface()) >= 3 || strength(c) > 0.05).map((c) => readable(c)))].map((c, i) => [c, i])
+      .concat(SPARE.map((c, i) => [readable(c, isDark() ? 4 : 3), 10 + i]));
+  });
+  let best = null, least = Infinity;
+  const walk = (picked, cost) => {
+    if (cost >= least) return;
+    if (picked.length === list.length) { best = picked; least = cost; return; }
+    for (const [c, extra] of options[picked.length]) if (picked.every((u) => apart(c, u) >= 20)) walk([...picked, c], cost + extra);
+  };
+  walk([], 0);
+  return best || options.map(([first]) => first[0]);
 }
 
 // Lines for many teams at once. Every team gets one of its own colors, picked so

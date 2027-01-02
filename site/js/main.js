@@ -10,6 +10,7 @@ import * as player from './pages/player.js';
 import * as compare from './pages/compare.js';
 import * as goalies from './pages/goalies.js';
 import * as teams from './pages/teams.js';
+import * as matchup from './pages/matchup.js';
 import * as games from './pages/games.js';
 import * as goals from './pages/goals.js';
 import * as predictions from './pages/predictions.js';
@@ -21,7 +22,7 @@ const PAGES = {
   players: [players.render, 'players'], player: [player.render, 'players'],
   compare: [compare.render, 'compare'],
   goalies: [goalies.render, 'goalies'], goalie: [goalies.renderOne, 'goalies'],
-  teams: [teams.render, 'teams'], team: [teams.renderOne, 'teams'],
+  teams: [teams.render, 'teams'], team: [teams.renderOne, 'teams'], matchup: [matchup.render, 'teams'],
   games: [games.render, 'games'], game: [games.renderOne, 'games'],
   goals: [goals.render, 'goals'],
   predictions: [predictions.render, 'predictions'],
@@ -129,7 +130,8 @@ async function boot() {
   // The skip link moves focus without changing the page address.
   document.querySelector('.skip').addEventListener('click', (e) => { e.preventDefault(); $('main').focus(); $('main').scrollIntoView(); });
   const when = new Date(app.meta.updated_at);
-  $('updated').textContent = `Updated ${when.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}, with ${app.meta.games_included} games from ${seasonLabel(app.meta.season)}.`;
+  const long = (d) => d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), noon = (iso) => new Date(iso + 'T12:00:00');
+  $('updated').textContent = `Data updated ${long(when)}, with ${app.meta.games_included} games from ${seasonLabel(app.meta.season)}${app.meta.last_game_date ? `, the latest on ${long(noon(app.meta.last_game_date))}` : ''}. Models refitted ${long(noon(app.meta.models_fitted_on))}.`;
   show();
 }
 boot();

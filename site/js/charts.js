@@ -57,11 +57,12 @@ export function shotExplorer(shots, games, { goalie = false } = {}) {
   const describe = (x) => {
     const g = info.get(x.game_id);
     const when = g ? `${day(g.date)} ${g.home ? 'vs' : 'at'} ${team(g.opponent).city}` : '';
-    const bits = [`${shotName(x.type)} from ${x.ft} feet`];
+    const free = !x.empty_net && (x.xg === null || x.xg === undefined); // a penalty shot has no xG
+    const bits = [`${free ? 'Penalty shot' : shotName(x.type)} from ${x.ft} feet`];
     if (x.t != null) bits.push(gameClock(x.t, x.period, g?.type).join(' '));
     if (app.analyst) bits.push(STRENGTH[x.strength]);
     if (x.empty_net) bits.push('empty net');
-    else bits.push(app.analyst ? `xG ${fmt.d2(x.xg)}` : `scores about ${Math.max(1, Math.round(x.xg * 100))}% of the time`);
+    else if (!free) bits.push(app.analyst ? `xG ${fmt.d2(x.xg)}` : `scores about ${Math.max(1, Math.round(x.xg * 100))}% of the time`);
     return [`${x.goal ? 'Goal' : 'Saved'}${when ? ', ' + when : ''}`, bits.join(', ')];
   };
   const draw = () => {
@@ -188,7 +189,7 @@ export function teamShotMap(shots, label) {
     cx: X(x.y), cy: Y(x.x), r: 0.85 + Math.min(x.xg ?? 0.12, 0.6) * 4.8,
     style: `fill:var(--${x.goal ? 'goal' : 'saved'});stroke:var(--${x.goal ? 'dot-ring' : 'saved-line'})`,
     'stroke-width': x.goal ? 0.35 : 0.25, 'fill-opacity': x.goal ? 1 : 0.72
-  }), x.goal ? 'Goal' : 'Saved shot', [app.analyst ? `xG ${fmt.d2(x.xg)}` : `Scores about ${Math.max(1, Math.round((x.xg ?? 0) * 100))}% of the time`])));
+  }), x.goal ? 'Goal' : 'Saved shot', [x.xg === null ? 'Penalty shot' : app.analyst ? `xG ${fmt.d2(x.xg)}` : `Scores about ${Math.max(1, Math.round((x.xg ?? 0) * 100))}% of the time`])));
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', label);
   return svg;
@@ -359,9 +360,9 @@ export function scatter(rows, { x, y, xLabel, yLabel, fx, fy, label }) {
 // ---- One row of a range chart: likely low, middle and high ----
 export function range(low, mid, high, max, title) {
   const p = (v) => (100 * v) / max + '%';
-  return tip(h('div', { class: 'range', role: 'img', 'aria-label': `${title}: most likely ${mid}, usually ${low} to ${high}` },
+  return tip(h('div', { class: 'range', role: 'img', 'aria-label': `${title}: middle projection ${mid}, 80% range ${low} to ${high}` },
     h('span', { class: 'track2' }), h('span', { class: 'span', style: `left:${p(low)};width:${p(high - low)}` }), h('span', { class: 'mid', style: `left:${p(mid)}` })),
-  title, [`Most likely ${mid}`, `Usually ${low} to ${high}`]);
+  title, [`Middle projection ${mid}`, `80% range ${low} to ${high}`]);
 }
 
 // ---- General plot for the model checks ----

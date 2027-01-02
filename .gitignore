@@ -4,3 +4,4 @@
 site/data_new/
 site/data_old/
 .DS_Store
+benchmarks/cache/

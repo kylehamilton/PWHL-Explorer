@@ -1,6 +1,6 @@
 Package: pwhlsite
 Title: Daily Data Update for a PWHL Statistics Website
-Version: 0.4.0
+Version: 0.6.0
 Description: Lists the packages the update needs, so GitHub Actions can install them.
 Depends: R (>= 4.2)
 Imports:
