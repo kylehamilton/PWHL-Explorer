@@ -120,7 +120,7 @@ export async function renderOne({ ids: [id] }) {
           danger.map((d) => h('div', { class: 'meter' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, LEVEL[d.level]), h('span', null, d.shots ? `Stopped ${fmt.pct(d.rate)} of ${d.shots}` : 'No shots')),
             h('div', { class: 'bar', 'aria-hidden': 'true', style: 'position:relative' }, h('i', { style: `width:${100 * (d.rate ?? 0)}%` }), h('span', { style: `position:absolute;left:${100 * d.league}%;top:-4px;height:18px;width:3px;background:var(--ink);box-shadow:0 0 0 1px var(--card)` })),
             h('span', { class: 'soft small' }, `League average ${fmt.pct(d.league)}`)))),
-        app.analyst && g.talent ? card('Estimated true save percentage', h('p', null, h('b', { style: 'font:700 40px/1 var(--head)' }, fmt.sv(g.talent.rate)), ` on the league\u2019s usual shots, against ${fmt.sv(g.talent.average)} for an average goalie.`),
+        app.analyst && g.talent ? card('Estimated true save percentage', h('p', null, h('b', { class: 'kpi-inline' }, fmt.sv(g.talent.rate)), ` on the league\u2019s usual shots, against ${fmt.sv(g.talent.average)} for an average goalie.`),
           h('p', null, `80% credible interval: ${fmt.sv(g.talent.low)} to ${fmt.sv(g.talent.high)}. There is ${percentLikely(g.talent.above_average)} chance she is better than average.`),
           h('p', { class: 'soft small' }, `A Bayesian estimate from ${fmt.n(g.talent.shots)} shots since 2023-24, after allowing for shot difficulty, shooters and team defense.`)) : null,
         goalieTrend(more.games, g.name, list.reduce((a, x) => a + x.saves, 0) / list.reduce((a, x) => a + x.shots_against, 0)),

@@ -43,8 +43,8 @@ export async function render({ ids }) {
     const words = (i) => [h('span', { class: 'dot', style: `background:${colors[i]};border-radius:${i ? '2px' : '50%'}` }), ` ${show(v[i])} (${ordinal(leagueRank(known, get, v[i], high))})`];
     return h('div', { class: 'meter' },
       h('div', { class: 'row duel' }, h('b', null, words(0)), h('span', null, label), h('b', null, words(1))),
-      h('div', { style: 'position:relative;height:20px;margin:0 9px', 'aria-hidden': 'true' }, h('span', { style: 'position:absolute;left:-9px;right:-9px;top:9px;height:2px;background:var(--rule)' }),
-        [0, 1].map((i) => h('span', { style: `position:absolute;left:calc(${at(v[i])}% - 8px);top:${2 + (close ? (i ? 5 : -5) : 0)}px;width:16px;height:16px;background:${colors[i]};border-radius:${i ? '2px' : '50%'};box-shadow:0 0 0 2px var(--card)` }))));
+      h('div', { class: 'compare-track', 'aria-hidden': 'true' }, h('span', { class: 'rail' }),
+        [0, 1].map((i) => h('span', { style: `position:absolute;left:calc(${at(v[i])}% - 8px);top:${3 + (close ? (i ? 5 : -5) : 0)}px;width:16px;height:16px;background:${colors[i]};border-radius:${i ? '2px' : '50%'};box-shadow:0 0 0 2px var(--card)` }))));
   };
   const won = (id) => met.filter((g) => (g.home_score > g.away_score ? g.home : g.away) === id).length;
   return { title: `${sides[0].city} and ${sides[1].city}`, view: [

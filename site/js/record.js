@@ -42,7 +42,8 @@ function graded(rows, kind, { analyst, model }) {
   const close = all.margin === null || Math.abs(all.logLoss - coin) < all.margin;
   return [
     h('p', { class: 'prose' }, `Favorites have won ${all.right} of ${plural(all.games, 'game')} (${fmt.pct(all.right / all.games)}). The odds expected ${fmt.pct(all.expected)}. ${ABOUT[kind]}`),
-    analyst ? stats([['Model', model], ['Log loss', all.logLoss.toFixed(3) + (all.margin === null ? '' : ` ± ${all.margin.toFixed(3)}`)], ['Brier', all.brier.toFixed(3)], ['Log loss, coin flip', coin.toFixed(3)]]) : null,
+    analyst ? h('p', { class: 'model-tag' }, 'Model: ', h('strong', null, model)) : null,
+    analyst ? stats([['Log loss', all.logLoss.toFixed(3) + (all.margin === null ? '' : ` ± ${all.margin.toFixed(3)}`)], ['Brier', all.brier.toFixed(3)], ['Log loss, coin flip', coin.toFixed(3)]]) : null,
     analyst ? h('p', { class: 'soft small' }, close ? 'The margin is 95%. It includes the score for a coin flip, so this many games cannot yet show that the odds are better than guessing.' : `The margin is 95%. The odds are clearly ${all.logLoss < coin ? 'better' : 'worse'} than a coin flip.`) : null,
     table({ label: 'Favorites by chance', rows: bands, cols: [
       { key: 'label', label: 'Odds', long: 'Odds given to the favorite', name: true, nowrap: true }, { key: 'n', label: 'Games' },

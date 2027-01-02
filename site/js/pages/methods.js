@@ -66,7 +66,7 @@ function modelPanel(kind, checks, info) {
   const numbers = vars.filter((v) => v.summary.type === 'number'), groups = vars.filter((v) => v.summary.type === 'category');
   const plotCol = { key: 'plot', label: 'Distribution', left: true, cell: (r) => spark(r.summary, r.label) };
   return [
-    m.options.map((o, i) => h('div', { class: 'model' }, h('h3', null, o.name, i ? null : [' ', h('span', { class: 'chip ok' }, 'Default')]), o.about(checks).map((t) => h('p', null, t)))),
+    m.options.map((o, i) => h('div', { class: 'model' }, h('h3', null, o.name, i ? null : [' ', h('span', { class: 'chip brand' }, 'Default')]), o.about(checks).map((t) => h('p', null, t)))),
     h('div', { class: 'controls' }, modelSelect(kind, 'use-' + kind, 'Use on this site')),
     h('h3', null, 'Test scores'), h('p', { class: 'soft prose' }, c.note(checks.comparisons.notes)),
     table({ label: 'How the models compare', rows: checks.comparisons[kind], cols: [{ key: 'model', label: 'Model', name: true, cell: (r) => (r.model === 'baseline' ? c.base : names[r.model]) }, ...c.cols] }),
@@ -185,7 +185,7 @@ export async function render() {
         'About 2% of shots were recorded at the wrong end of the rink. They have been turned around.',
         'Player and goalie totals cover the regular season. Replays include the playoffs.'].map((t) => h('li', null, t)))),
     card('Latest update', h('p', null, `Games through ${m.last_game_date ? day(m.last_game_date, true) : 'last season'}. Models last refitted ${day(m.models_fitted_on, true)}${m.model_version ? ` (version ${m.model_version})` : ''}.${m.missing_games.length ? ` ${m.missing_games.length} finished games are not in the feed yet.` : ''}`),
-      table({ wrap: true, caption: `Checks run on the ${seasonLabel(m.season)} data before publishing`, rows: m.checks, cols: [{ key: 'check', label: 'Check', name: true }, { key: 'ok', label: 'Result', left: true, cell: (r) => h('span', { class: 'chip ' + (r.ok ? 'ok' : 'watch') }, r.ok ? 'OK' : 'Failed') }, { key: 'detail', label: 'Detail', left: true }] }),
+      table({ wrap: true, caption: `Checks run on the ${seasonLabel(m.season)} data before publishing`, rows: m.checks, cols: [{ key: 'check', label: 'Check', name: true }, { key: 'ok', label: 'Result', left: true, cell: (r) => h('span', { class: 'chip ' + (r.ok ? 'ok' : 'error') }, r.ok ? 'OK' : 'Failed') }, { key: 'detail', label: 'Detail', left: true }] }),
       citations(cited))
   ] };
 }

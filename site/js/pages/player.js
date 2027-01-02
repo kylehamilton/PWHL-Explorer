@@ -43,10 +43,10 @@ function projection(p) {
   const pace = Math.round(q.pace);
   const why = Math.abs(pace - q.mid) >= 3 ? `The projection is ${pace > q.mid ? 'below' : 'above'} her current pace because it is pulled toward the average for her position.` : null;
   return h('section', { class: 'card team' }, h('h2', null, 'Projected points, rest of season'),
-    h('p', { style: 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap' }, h('span', { style: 'font:700 64px/1 var(--head)' }, q.mid), h('span', { style: 'font-size:18px' }, `points in the ${plural(q.left, 'game')} left`)),
+    h('p', { style: 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap' }, h('span', { class: 'kpi-hero' }, q.mid), h('span', { class: 'kpi-sub' }, `points in the ${plural(q.left, 'game')} left`)),
     s('svg', { viewBox: '0 0 320 64', role: 'img', 'aria-label': `Projected points: ${q.mid}, with a likely range of ${q.low} to ${q.high}. Her current pace would give ${pace}.`, style: 'width:100%;max-width:460px;display:block' },
-      s('line', { x1: 8, x2: 312, y1: 34, y2: 34, stroke: '#fff', 'stroke-opacity': 0.5, 'stroke-width': 2 }),
-      s('rect', { x: at(q.low), y: 28, width: Math.max(2, at(q.high) - at(q.low)), height: 12, rx: 3, fill: '#fff', 'fill-opacity': 0.38 }),
+      s('line', { x1: 8, x2: 312, y1: 34, y2: 34, stroke: '#fff', 'stroke-opacity': 0.65, 'stroke-width': 2 }),
+      s('rect', { x: at(q.low), y: 28, width: Math.max(2, at(q.high) - at(q.low)), height: 12, rx: 3, fill: '#fff', 'fill-opacity': 0.6, stroke: '#fff', 'stroke-width': 1.2 }),
       s('rect', { x: at(q.mid) - 2.5, y: 22, width: 5, height: 24, rx: 1, fill: '#fff' }),
       s('line', { x1: at(q.pace), x2: at(q.pace), y1: 18, y2: 46, style: 'stroke:var(--pop)', 'stroke-width': 4 }),
       label(q.pace, 12, `Current pace: ${pace}`, at(q.pace) > 250 ? 'end' : at(q.pace) < 60 ? 'start' : 'middle'),
@@ -62,7 +62,7 @@ const projectionTable = (p) => card('Projected goals, assists and points', table
 }), h('p', { class: 'soft' }, { pooled: 'Half the simulated finishes come from a gamma-Poisson model of her own scoring rate, and half from a regression on her shots, chances, ice time, role and age.', regression: 'A penalized Poisson regression on her shots, chances, ice time, role and age.', bayes: 'A Bayesian hierarchical model of goals and assists, with position, age, rookie status and team.' }[picked('projection').id] || 'The model pulls small samples toward the average for her position, and counts results from earlier seasons for less.'));
 
 // How well she finishes, apart from where she shoots from.
-const finishing = (p) => card('Estimated finishing talent', h('p', null, h('b', { style: 'font:700 40px/1 var(--head)' }, fmt.d1(100 * p.talent.rate) + '%'), ` of the league\u2019s usual shots on goal would go in for her, against ${fmt.d1(100 * p.talent.average)}% for an average shooter.`),
+const finishing = (p) => card('Estimated finishing talent', h('p', null, h('b', { class: 'kpi-inline' }, fmt.d1(100 * p.talent.rate) + '%'), ` of the league\u2019s usual shots on goal would go in for her, against ${fmt.d1(100 * p.talent.average)}% for an average shooter.`),
   h('p', null, `80% credible interval: ${fmt.d1(100 * p.talent.low)}% to ${fmt.d1(100 * p.talent.high)}%. There is ${percentLikely(p.talent.above_average)} chance she finishes better than average.`),
   h('p', { class: 'soft small' }, `A Bayesian estimate from her ${plural(p.talent.shots, 'shot')} since 2023-24 (${plural(p.talent.goals, 'goal')}), after allowing for shot difficulty and the goalies she faced. ${p.talent.shots < 60 ? 'With so few shots, it is mostly the league average.' : ''}`));
 

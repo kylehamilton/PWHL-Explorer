@@ -38,7 +38,7 @@ export function luckCard(p, checks) {
   if (!k || p.xg < 0.5) return null;
   const verdict = !k.outside ? 'So luck alone could explain the gap.' : p.goals_above_xg > 0 ? 'Luck alone would rarely put her this far above.' : 'Luck alone would rarely put her this far below.';
   return card('Scoring against expectation',
-    h('p', null, h('b', { style: 'font:700 40px/1 var(--head)' }, `${goals}`), ` goal${goals === 1 ? '' : 's'} on shots that usually give ${fmt.d1(p.xg)}.`),
+    h('p', null, h('b', { class: 'kpi-inline' }, `${goals}`), ` goal${goals === 1 ? '' : 's'} on shots that usually give ${fmt.d1(p.xg)}.`),
     h('p', null, `An average shooter would get ${k.low} to ${k.high} from the same shots at least 80% of the time. ${verdict}`),
     h('p', { class: 'soft small' }, `Empty nets and penalty shots are left out. ${lastsText(checks.carry_over?.skaters, 'skaters')}`));
 }

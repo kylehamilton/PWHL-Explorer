@@ -31,7 +31,7 @@ export function profile(p, page, summary, headline, action) {
       h('div', { class: 'profile-meta' },
         number != null ? h('span', { class: 'jersey' }, '#' + number) : null,
         teamLink(p.team, true), h('span', null, goalie ? 'Goalie' : posName(p.pos)),
-        (bio?.rookie ?? p.rookie) ? h('span', { class: 'chip ok' }, 'Rookie') : null),
+        (bio?.rookie ?? p.rookie) ? h('span', { class: 'chip brand' }, 'Rookie') : null),
       h('h1', null, p.name)),
     h('div', { class: 'btns' }, action, shareButton(p.name, page, p.id)),
     facts.length ? h('dl', { class: 'bio' }, facts.map(([key, value]) =>

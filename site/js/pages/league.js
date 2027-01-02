@@ -25,6 +25,7 @@ export const standingsTable = (rows, title, status = null) => table({
   caption: title, sort: 'rank', desc: false, rows,
   rowClass: (r, i, by, down) => [by === 'rank' && !down && r.rank === 4 && status?.get(r.id)?.state !== 'pending' && 'cut', r.id === app.follow && 'on'].filter(Boolean).join(' ') || null,
   cols: [
+    { key: 'rank', label: '#', long: 'Rank. Ties go to regulation wins, all wins, head-to-head points, then goal difference' },
     { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).name, cell: (r) => {
       const st = status?.get(r.id);
       return h('span', { class: 'who' }, teamLink(r.id), mark(st));
@@ -40,8 +41,7 @@ export const standingsTable = (rows, title, status = null) => table({
     { key: 'gf', label: 'GF', long: 'Goals for' }, { key: 'ga', label: 'GA', long: 'Goals against' },
     { key: 'diff', label: 'Diff', long: 'Goal difference', get: (r) => r.gf - r.ga, fmt: fmt.signN, evaluation: true },
     ...(app.analyst ? [{ key: 'xg_share', label: 'xG%', long: 'Share of expected goals', fmt: fmt.pct }] : []),
-    { key: 'last_five', label: 'Last 5', long: 'Last five games, oldest first. O is an overtime or shootout loss', fixed: true },
-    { key: 'rank', label: 'Rank', long: 'Rank. Ties go to regulation wins, all wins, head-to-head points, then goal difference' }
+    { key: 'last_five', label: 'Last 5', long: 'Last five games, oldest first. O is an overtime or shootout loss', fixed: true }
   ]
 });
 
@@ -54,7 +54,9 @@ function leaders(list) {
       h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${top[0][k] ? (100 * p[k]) / top[0][k] : 0}%;background:${teamColor(team(p.team))}` })))));
   };
   draw('points');
-  return card('Leaders', choices('Leaders in', kinds, 'points', draw), box, h('a', { href: to('players') }, 'All player stats'));
+  const tabs = choices('Leaders in', kinds, 'points', draw);
+  tabs.classList.add('leaders-tabs');
+  return card('Leaders', tabs, box, h('a', { href: to('players') }, 'All player stats'));
 }
 
 function milestones(list) {

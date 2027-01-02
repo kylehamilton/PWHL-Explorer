@@ -29,14 +29,20 @@ export function stakesCard(outlook, games, n = 5, full = false) {
     : h('ul', { class: 'leaders' }, rows.map((r) => h('li', null, h('a', { href: to('game', r.id) }, matchup(r.g)), h('b', { class: 'num' }, `${pts(r.stakes)}-point swing`), h('span', { class: 'soft small' }, startText(r.g))))));
 }
 
-// The chance of each place in the standings, one row per team. The shade
-// follows the number in the cell.
+// The chance of each place in the standings, one row per team. Uses a dedicated
+// sequential probability tint (distinct from positive/negative stat blue) and marks
+// the top-four playoff cutline.
 export function placesTable(rows, caption) {
   const n = Math.max(...rows.map((r) => r.place_odds?.length || 0));
   if (!n) return null;
-  const shade = (v) => (v >= 0.005 ? `background:color-mix(in srgb,var(--cool) ${Math.round(5 + 27 * v)}%,transparent)` : null);
+  const shade = (v) => (v >= 0.005 ? `background:color-mix(in srgb,var(--prob-tint) ${Math.round(5 + 19 * v)}%,transparent)` : null);
   const show = (v) => (v >= 0.995 ? '>99%' : v >= 0.005 ? fmt.pct(v) : v > 0 ? '<1%' : '0');
   return table({ caption, label: caption, rows: [...rows].sort((a, b) => b.points_mean - a.points_mean), cols: [
     { key: 'team', label: 'Team', name: true, cell: (r) => teamLink(r.id) },
-    ...Array.from({ length: n }, (_, i) => ({ key: 'p' + i, label: h('span', { class: 'heat' }, ['1st', '2nd', '3rd'][i] || i + 1 + 'th'), get: (r) => r.place_odds[i], cell: (r) => h('span', { class: 'heat', style: shade(r.place_odds[i]) }, show(r.place_odds[i])) }))] });
+    ...Array.from({ length: n }, (_, i) => ({
+      key: 'p' + i, cutCol: n > 4 && i === 3,
+      label: h('span', { class: 'heat' }, ['1st', '2nd', '3rd'][i] || i + 1 + 'th'),
+      get: (r) => r.place_odds[i],
+      cell: (r) => h('span', { class: 'heat', style: shade(r.place_odds[i]) }, show(r.place_odds[i]))
+    }))] });
 }

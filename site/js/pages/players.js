@@ -6,7 +6,7 @@ import { COLS, RANKED, posName } from '../metrics.js';
 import { MODELS, picked } from '../models.js';
 
 const FAN = ['name', 'team', 'pos', 'gp', 'goals', 'assists', 'points', 'shots', 'hits', 'blocks', 'pim'];
-const ANALYST = ['name', 'team', 'pos', 'gp', 'toi', 'goals', 'assists', 'points', 'shots', 'xg', 'gax', 'g60', 'a60', 'xg60', 's60', 'blocks', 'fo'];
+const ANALYST = ['name', 'team', 'pos', 'gp', 'goals', 'assists', 'points', 'toi', 'shots', 'xg', 'gax', 'g60', 'a60', 'xg60', 's60', 'blocks', 'fo'];
 const RANKED_KEYS = Object.keys(RANKED);
 const group = (pos) => pos === 'G' ? 'G' : pos.endsWith('D') ? 'D' : 'F';
 const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

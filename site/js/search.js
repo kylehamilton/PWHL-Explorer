@@ -1,5 +1,5 @@
 // Global quick-search dialog (Cmd/Ctrl+K or /) for players, goalies and teams.
-import { h, fmt } from './ui.js';
+import { h, s, fmt } from './ui.js';
 import { app, inSeason, players, team, to, seasonLabel, withRoster, loadRoster } from './data.js';
 import { badge, portrait } from './theme.js';
 import { posName } from './metrics.js';
@@ -28,7 +28,9 @@ export function startSearch() {
   });
   const list = h('ul', { id: 'search-results', class: 'search-results', role: 'listbox', 'aria-label': 'Search results' });
   const meta = h('p', { class: 'soft small search-foot' });
-  const closeBtn = h('button', { type: 'button', class: 'btn icon', 'aria-label': 'Close search', onclick: () => dialog.close() }, '\u00d7');
+  const closeBtn = h('button', { type: 'button', class: 'btn icon', 'aria-label': 'Close search', onclick: () => dialog.close() },
+    s('svg', { width: 18, height: 18, viewBox: '0 0 18 18', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'aria-hidden': 'true' },
+      s('path', { d: 'M4 4L14 14M14 4L4 14' })));
 
   dialog.replaceChildren(
     h('div', { class: 'search-head' }, input, closeBtn),

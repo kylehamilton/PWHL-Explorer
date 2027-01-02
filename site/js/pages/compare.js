@@ -60,9 +60,9 @@ export async function render({ ids }) {
         card('Percentiles', h('p', { class: 'soft' }, mixed ? 'Percentile rank at her own position, so forwards and defenders are not on the same scale.' : `Percentile rank among ${groupName(who[0].group)}. Farther right is better.`),
           h('ul', { class: 'key' }, who.map((p, i) => h('li', null, mark(i), p.name + (p.pct ? '' : ' (not enough minutes)')))),
           Object.entries(RANKED).map(([k, m]) => h('div', { class: 'meter' }, h('span', { style: 'font-weight:600' }, app.analyst ? m.label : m.fan),
-            h('div', { style: 'position:relative;height:22px;margin:0 9px', role: 'img', 'aria-label': who.map((p) => `${p.name} ${p.pct?.[k] ?? 'not ranked'}`).join(', ') },
-              h('span', { style: 'position:absolute;left:-9px;right:-9px;top:9px;height:2px;background:var(--rule)' }), h('span', { style: 'position:absolute;left:50%;top:4px;height:12px;width:2px;background:var(--rule)' }),
-              who.map((p, i) => (p.pct?.[k] === undefined ? null : h('span', { title: `${p.name}: ${p.pct[k]}`, style: `position:absolute;top:${2 + bump(k, i)}px;left:calc(${p.pct[k]}% - 8px)` }, mark(i, 16)))))))),
+            h('div', { class: 'compare-track', role: 'img', 'aria-label': who.map((p) => `${p.name} ${p.pct?.[k] ?? 'not ranked'}`).join(', ') },
+              h('span', { class: 'rail' }), h('span', { class: 'mid-tick' }),
+              who.map((p, i) => (p.pct?.[k] === undefined ? null : h('span', { title: `${p.name}: ${p.pct[k]}`, style: `position:absolute;top:${3 + bump(k, i)}px;left:calc(${p.pct[k]}% - 8px)` }, mark(i, 16)))))))),
         card('Statistics', table({ wrapHead: true, rows, cols: [{ key: 'label', label: 'Stat', name: true }, ...who.map((p, i) => ({ key: 'c' + i, label: p.name, cell: (r) => (r.cells[i].best ? h('b', null, r.cells[i].text, h('span', { class: 'vh' }, ' (best)')) : r.cells[i].text) }))] }),
           h('p', { class: 'soft small' }, 'Bold marks the best in each row.')))
     ]

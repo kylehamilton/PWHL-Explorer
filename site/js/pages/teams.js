@@ -52,9 +52,10 @@ function powerCard(rows) {
   const net = (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v);
   return card('Power rankings', h('p', { class: 'prose' }, 'How good each team looks after allowing for opponents and home ice, which can differ from the standings. The likely rank is the range that should hold the true one 80% of the time. Where ranges overlap, the order is loose.'),
     table({ label: 'Power rankings', rows: list, sort: 'rank', desc: false, cols: [
-      { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).city, cell: (r) => teamLink(r.id) }, { key: 'rank', label: 'Rank', get: (r) => list.indexOf(r) + 1 },
+      { key: 'rank', label: '#', long: 'Power rank', get: (r) => list.indexOf(r) + 1 },
+      { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).city, cell: (r) => teamLink(r.id) },
       { key: 'span', label: 'Likely rank', fixed: true, get: span },
-      { key: 'net', label: 'Goals a game', long: 'Estimated goal difference a game against an average team', get: (r) => r.strength.net, fmt: net },
+      { key: 'net', label: 'Goals a game', long: 'Estimated goal difference a game against an average team', get: (r) => r.strength.net, fmt: net, evaluation: true },
       { key: 'above', label: 'Above average', long: 'Chance of being better than an average team', wide: true, get: (r) => r.strength.above_average, fmt: fmt.odds },
       { key: 'lately', label: 'Last five', long: 'Change in Elo rating over the last five games', wide: true, get: lately, fmt: (v) => (v === null ? '–' : fmt.signN(Math.round(v))), evaluation: true }] }),
     h('p', { class: 'soft small phone-hide' }, 'From a model of every score since 2023-24, refitted weekly. Last five is the change in Elo rating, which moves after every game.'));
@@ -91,7 +92,7 @@ export async function render() {
       ...(isCurrent() ? [
         { key: 'elo', label: 'Elo', long: 'Elo rating, 1500 is average', fmt: fmt.n },
         { key: 'sos', label: 'Opp. rating', long: 'Strength of remaining opponents: their average Elo rating', get: (r) => sos.get(r.id)?.elo, fmt: fmt.n },
-        { key: 'rating', label: 'Goal rating', long: 'Goals better than average per game', fmt: (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v) }
+        { key: 'rating', label: 'Goal rating', long: 'Goals better than average per game', fmt: (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v), evaluation: true }
       ] : [])] })) : null
   ] };
 }
@@ -120,9 +121,10 @@ export async function renderOne({ ids: [id] }) {
     const shots = shotSide === 'for' ? more.shots_for : more.shots_against;
     const sample = reg.length === 1 ? '1 game' : `${reg.length} games`;
     if (mapView === 'heat') {
+      const invert = shotSide === 'against';
       mapNote.textContent = `Shots per game in each 5-foot square compared with the league average (${sample}).`;
-      heat.replaceChildren(heatMap(shots, season.shot_grid, reg.length, `Where ${t.city} ${shotSide === 'for' ? 'shoots' : 'allows shots'} compared with the league average.`));
-      heatLegend.replaceChildren(heatKey());
+      heat.replaceChildren(heatMap(shots, season.shot_grid, reg.length, `Where ${t.city} ${invert ? 'allows shots' : 'shoots'} compared with the league average.`, invert));
+      heatLegend.replaceChildren(heatKey(invert));
     } else {
       mapNote.textContent = `Shots on goal over ${sample}.`;
       heat.replaceChildren(teamShotMap(shots, `${t.city}'s individual ${shotSide === 'for' ? 'shots taken' : 'shots allowed'} on goal.`));
@@ -162,6 +164,10 @@ export async function renderOne({ ids: [id] }) {
 
   const sos = isCurrent() ? remainingSOS(rows, allGames) : null, hard = sos && scheduleRank(sos, id);
 
+  const sideTabs = choices('Shots', [['for', 'Shots taken'], ['against', 'Shots allowed']], 'for', (v) => { shotSide = v; drawMap(); });
+  const viewTabs = choices('View', [['heat', 'Heat map'], ['dots', 'Shot dots']], 'heat', (v) => { mapView = v; drawMap(); });
+  sideTabs.classList.add('segmented');
+  viewTabs.classList.add('segmented');
   return {
     title: t.name, team: t, view: [
       h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'titles', style: 'flex:1 1 min(520px,100%)' }, h('p', { class: 'soft' }, place(r)), h('h1', null, t.name), h('p', { class: 'lead' }, words),
@@ -172,9 +178,7 @@ export async function renderOne({ ids: [id] }) {
           ...(hard ? [['Strength of remaining opponents', `${ordinal(hard.rank)} of ${hard.of}`]] : [])])),
       reg.length ? h('div', { class: 'grid wide-narrow' },
         card('Shot map vs. league average',
-          h('div', { class: 'controls' },
-            choices('Shots', [['for', 'Shots taken'], ['against', 'Shots allowed']], 'for', (v) => { shotSide = v; drawMap(); }),
-            choices('View', [['heat', 'Heat map'], ['dots', 'Shot dots']], 'heat', (v) => { mapView = v; drawMap(); })),
+          h('div', { class: 'controls' }, sideTabs, viewTabs),
           heat, heatLegend, mapNote),
         h('div', { class: 'stack' },
           card('Special teams and faceoffs', special.map(([name, v, note, k]) => h('div', { class: 'meter' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, name), h('span', null, fmt.pct(v))),

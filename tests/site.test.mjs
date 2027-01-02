@@ -90,9 +90,11 @@ test('statistical colors retain direction, neutral rounding and common shot map 
   assert.equal(evaluation(fmt.sign(-1)).attrs.class, 'negative');
   assert.equal(evaluation(fmt.sign(-0.02)), '0.0');
   assert.equal(evaluation(fmt.sign(null)), '–');
-  assert.match(heatFill(0), /--neutral.* 0%/);
-  assert.match(heatFill(-0.05), /--cool-mid/);
-  assert.match(heatFill(0.05), /--warm-mid/);
+  assert.match(heatFill(0), /--stat-neutral.* 0%/);
+  assert.match(heatFill(-0.05), /--stat-negative-1.*--stat-negative-2/);
+  assert.match(heatFill(0.05), /--stat-positive-1.*--stat-positive-2/);
+  assert.match(heatFill(0.05, true), /--stat-negative-1.*--stat-negative-2/);
+  assert.match(heatFill(-0.05, true), /--stat-positive-1.*--stat-positive-2/);
   assert.equal(heatFill(1), heatFill(0.1));
   assert.equal(heatFill(-1), heatFill(-0.1));
   assert.notEqual(heatFill(0.025), heatFill(0.05));

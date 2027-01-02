@@ -115,7 +115,7 @@ export function table({ cols, rows, caption, label, sort, desc = true, limit, ro
   let by = memory.by ?? sort, down = memory.down ?? desc, showAll = !limit;
   const box = h('div', { class: 'stack', style: 'gap:10px' });
   const value = (c, r) => (c.get ? c.get(r) : r[c.key]);
-  const classes = (c) => [c.name ? 'name' : c.left && 'l', c.nowrap && 'nw', c.wide && 'wide'].filter(Boolean).join(' ') || null;
+  const classes = (c) => [c.name ? 'name' : c.left && 'l', c.nowrap && 'nw', c.wide && 'wide', c.cutCol && 'cut-col'].filter(Boolean).join(' ') || null;
   const draw = (focusKey) => {
     const sorted = [...rows];
     const col = cols.find((c) => c.key === by);
