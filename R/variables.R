@@ -15,6 +15,7 @@ xg_variables <- tribble(
   "quick",       "Quick shot",           "",         "both",   "Within 4 seconds of any other event. Stands in for rushes and turnovers, which the feed does not record.",
   "event_speed", "Movement since the last event", "ft/s", "both", "Distance between where the last event and this shot were recorded, divided by the whole seconds between them. It stands in for rushes and passes across the ice. It is not the speed of the puck, which nobody records.",
   "strength",    "Strength",             "",         "both",   "Power plays give shooters more time and space.",
+  "three_on_three", "3-on-3 overtime",   "",         "both",   "Regular-season overtime has more open ice, and its shots score far more often than the same shots at full strength. A correction added in January 2027. Playoff overtime is played at full strength.",
   "lead",        "Score differential",   "goals",    "boosted", "Goals ahead or behind when the shot was taken, capped at three. Play changes when a team is chasing or protecting a lead.",
   "gap",         "Time since the last event", "seconds", "boosted", "Lets the trees find their own cutoffs for rebounds and quick shots. Capped at 60.",
   "home",        "Home team",            "",         "boosted", "Home ice, and any difference in how home shots are recorded."
@@ -104,7 +105,8 @@ describe_xg <- function(shots) {
     shot_type = factor(if_else(x$shot_type %in% shot_types, x$shot_type, "Not given"), c(shot_types, "Not given")),
     rebound = yes_no(x$rebound), side_change = yes_no(x$side_change), quick = yes_no(x$quick),
     event_speed = x$event_speed, lead = x$lead, gap = pmin(coalesce(x$gap, 60), 60), home = yes_no(x$is_home),
-    strength = fct_label(x$strength, c(ev = "Even strength", pp = "Power play", sh = "Short-handed"))
+    strength = fct_label(x$strength, c(ev = "Even strength", pp = "Power play", sh = "Short-handed")),
+    three_on_three = yes_no(x$three_on_three)
   )
   summarise_variables(xg_variables, columns)
 }
@@ -170,6 +172,7 @@ test_xg_variables <- function(d) {
     "side_change",   "Rebound across the net",        TRUE,
     "behind_net",    "Behind the goal line",          TRUE,
     "outside_zone",  "Outside the blue line",         TRUE,
+    "three_on_three", "3-on-3 overtime",              TRUE,
     "after_faceoff", "Within 4 s of a faceoff",       FALSE,
     "after_block",   "Within 4 s of a blocked shot",  FALSE,
     "same_team",     "Shooting team had the last event", FALSE,
@@ -179,7 +182,7 @@ test_xg_variables <- function(d) {
     "defender",      "Shooter is a defender",         FALSE,
     "off_wing",      "Shot from the off side",        FALSE
   )
-  start <- list(plain = base, full = update(base, . ~ . + event_speed + side_change + behind_net + outside_zone))
+  start <- list(plain = base, full = update(base, . ~ . + event_speed + side_change + behind_net + outside_zone + three_on_three))
   fits <- map(start, \(f) glm(f, binomial, x))
   spec |>
     mutate(map2(id, used, \(v, u) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## January 2, 2027
+
+- **Expected goals know about 3-on-3 overtime.** Shots in regular-season overtime score far more often than the models expected: 40 goals against 23 over three seasons they had not seen. All three xG models on the site now allow for it. It is a correction and does not pass the rule for a new variable. See [docs/MODEL_COMPARISON.md](docs/MODEL_COMPARISON.md).
+- New benchmark, `new_variables.R`. It tests age, rookies, linemates, special-teams ice time, shooting hand and other new variables in the models on the site. None passed the rule.
+- After this change, run `fit_models.R`, and then `update.R` with `FORCE=true`.
+
 ## Version 6, January 2027
 
 Codes such as A-01 refer to [docs/TECHNICAL_AUDIT.md](docs/TECHNICAL_AUDIT.md).

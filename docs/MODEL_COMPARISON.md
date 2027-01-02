@@ -61,6 +61,21 @@ Averages of the regression and the boosted trees **meet both parts of the rule**
 **This is an exception to the rule, and it is not fully even-handed.** The new default for player totals also passed because of one season, and there the rule was followed. The difference is in what a mistake would cost: a projection is only a forecast, nothing else is built on it, and both of its parts can be picked in Analyst mode. Someone who wants every gain to repeat before a default changes would go back to the gamma-Poisson projections. Someone who wants the rule followed to the letter would adopt the xG average.
 
 After this season, both will have one more season of evidence. If an average still gains at least 0.0005, and not from one season only, it should become the default. If pooling is not better again, the gamma-Poisson model should return.
+
+### A correction: 3-on-3 overtime
+
+Added on January 2, 2027, after the table above was made. Regular-season overtime is played three on three, and the models did not know it. Each season below was predicted by a model fitted on earlier ones.
+
+| Model | Goals on 276 shots in 3-on-3 | Expected before | Expected after | Change in log loss, all shots | 95% interval |
+|---|---:|---:|---:|---:|---|
+| **Ridge *(default)*** | 40 | 23.4 | 36.2 | −0.00030 | −0.00067 to 0.00007 |
+| Additive surface | 40 | 23.4 | 37.8 | −0.00030 | −0.00071 to 0.00010 |
+| Boosted trees | 40 | 24.0 | 28.1 | −0.00021 | −0.00040 to −0.00002 |
+
+**This does not pass the rule.** The gain is below 0.0005, because these are fewer than 2% of all shots. It was added to fix a bias with a known cause, and the site's owner chose to make this exception. Without it, goalies were blamed for overtime goals that were hard to stop, and shooters got too much credit for them.
+
+It may not last. In 2024-25 and 2025-26 these shots scored 36 goals, against 20 expected. In 2026-27 so far they have scored 4 on 43 shots, where the old model expected 3.8 and the corrected one 6.4. Check it again after this season: `Rscript benchmarks/new_variables.R xg` shows the model with the correction taken out.
+
 ### The other models
 
 - **Splines** came closest among single models. The gain was larger than the bar, but the interval includes zero.

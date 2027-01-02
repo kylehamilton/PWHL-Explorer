@@ -12,7 +12,8 @@ make_shots <- function(n = 900) {
     date = as.Date("2024-01-01") + game_id, seconds = rep(seq(60, 1800, 60), length.out = 3 * n), player_id = rep(1:30, length.out = 3 * n),
     x_att = runif(3 * n, 30, 88), y_att = runif(3 * n, -40, 40), is_home = row %% 2 == 0, empty_net = FALSE, penalty_shot = FALSE, modeled = TRUE,
     strength = sample(c("ev", "ev", "ev", "pp", "sh"), 3 * n, TRUE), shot_type = sample(c(shot_types, NA), 3 * n, TRUE),
-    rebound = row %% 9 == 0, quick = row %% 7 == 0, side_change = row %% 27 == 0, event_speed = runif(3 * n, 0, 60), gap = 10, lead = 0
+    rebound = row %% 9 == 0, quick = row %% 7 == 0, side_change = row %% 27 == 0, event_speed = runif(3 * n, 0, 60), gap = 10, lead = 0,
+    three_on_three = row %% 20 == 0
   ) |>
     mutate(distance = sqrt((89 - x_att)^2 + y_att^2), angle = atan2(abs(y_att), 89 - x_att) * 180 / pi,
            is_goal = runif(n()) < plogis(-0.8 - 0.06 * distance))
@@ -71,6 +72,19 @@ cleaned <- clean_shots(events)
 stopifnot(cleaned$penalty_shot == c(FALSE, TRUE, FALSE), cleaned$empty_net == c(FALSE, FALSE, TRUE), cleaned$modeled == c(TRUE, FALSE, FALSE),
           cleaned$x_att[1] == 79, near(cleaned$distance[1], sqrt(10^2 + 10^2)), near(cleaned$angle[1], 45))
 message("PASS penalty shots, empty nets and wrong-end shots")
+
+# Only regular-season overtime is three on three. When its shots score more often,
+# the models rate them higher than the same shots in regulation. The trees take too
+# long to fit here, so for them only the input is checked.
+overtime <- \(type, period) clean_shots(mutate(events, game_type = type, period = .env$period))$three_on_three
+stopifnot(!cleaned$three_on_three, overtime("regular", 4L), !overtime("regular", 3L), !overtime("playoffs", 4L))
+open_ice <- mutate(shots, is_goal = is_goal | (three_on_three & row %% 40 == 0))
+for (model in list(fit_xg(open_ice), fit_xg_smooth(open_ice))) {
+  xg_when <- \(value) add_xg(mutate(shots[1:50, ], three_on_three = value), model)$xg
+  stopifnot(xg_when(TRUE) > xg_when(FALSE))
+}
+stopifnot("three_on_three" %in% colnames(boost_matrix(shots[1:5, ], rep("Wrist", 5))))
+message("PASS 3-on-3 overtime is marked, and raises xG")
 
 # ---- Rules ----
 

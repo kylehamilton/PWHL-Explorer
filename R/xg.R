@@ -33,7 +33,7 @@ xg_inputs <- function(shots, mix = type_mix(shots)) {
     from_center = abs(y_att),
     behind_net = as.integer(x_att > 89),
     outside_zone = as.integer(x_att < 25),
-    across(c(rebound, quick, side_change), as.integer),
+    across(c(rebound, quick, side_change, three_on_three), as.integer),
     goal = as.integer(is_goal)
   )
 }
@@ -42,7 +42,7 @@ xg_matrix <- function(shots, mix) {
   model.matrix(
     ~ log(distance + 1) + distance + angle + I(angle^2) + distance:angle +
       behind_net + outside_zone + (backhand + slap + snap + tip) * distance +
-      rebound + side_change + quick + event_speed + strength,
+      rebound + side_change + quick + event_speed + strength + three_on_three,
     data = xg_inputs(shots, mix)
   )
 }
@@ -71,7 +71,7 @@ fit_xg_smooth <- function(shots) {
   mix <- type_mix(train)
   fit <- mgcv::bam(
     goal ~ s(x_att, from_center, k = 40) + s(event_speed, k = 5) +
-      backhand + slap + snap + tip + rebound + side_change + quick + strength,
+      backhand + slap + snap + tip + rebound + side_change + quick + strength + three_on_three,
     family = binomial(), data = xg_inputs(train, mix),
     discrete = TRUE, select = TRUE
   )
@@ -98,7 +98,7 @@ fit_xg_textbook <- function(shots) {
 boost_matrix <- function(shots, type) {
   x <- xg_inputs(shots)
   numbers <- x |>
-    transmute(distance, angle, from_center, x_att, behind_net, outside_zone, rebound, side_change, quick, event_speed,
+    transmute(distance, angle, from_center, x_att, behind_net, outside_zone, rebound, side_change, quick, event_speed, three_on_three,
               gap = pmin(coalesce(gap, 60), 60), lead, home = as.integer(is_home),
               pp = as.integer(strength == "pp"), sh = as.integer(strength == "sh")) |>
     as.matrix()

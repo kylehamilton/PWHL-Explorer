@@ -50,10 +50,11 @@ message("Tuning projections")
 # The first season has no earlier one to learn from. Tune on the seasons after
 # it, except the last finished one, then test on that one.
 usable <- setdiff(finished, first_season)
-tune_on <- if (length(usable) > 1)
+tune_on <- if (length(usable) > 1) {
   head(usable, -1)
-else
+} else {
   usable
+}
 test_on <- max(usable)
 run <- \(s, h, decay, drift) {
   backtest_projections(games, d$schedule, s, h, decay, drift) |> filter(gp >= 3)
@@ -329,10 +330,11 @@ keep_old <- \(new, kind, name) {
 # ---- Save ----
 elo_now <- run_elo(margins, elo$K, elo$carry, until = season)
 elo_games <- filter(elo_now$games, season %in% rated_seasons)
-now_season <- if (season %in% margins$season)
+now_season <- if (season %in% margins$season) {
   season
-else
+} else {
   max(margins$season)
+}
 standing <- \(name) filter(standings_scores, model == name) |> select(-model)
 game_check <- \(column) game_checks(transmute(held_games, season, y, base, p = .data[[column]]))
 checks <- list(

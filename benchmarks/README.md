@@ -2,7 +2,7 @@
 
 These scripts compare candidate models on seasons they have not seen. They are not part of the daily or weekly run. The results are in [docs/MODEL_COMPARISON.md](../docs/MODEL_COMPARISON.md).
 
-Run them from the project root, in this order. The first one downloads the feed once and keeps it in `benchmarks/cache/`, so that every model is compared on the same rows. Delete that folder to start from new data.
+Run them from the project root, in this order. The first one downloads the feed once and keeps it in `benchmarks/cache/`, so that every model is compared on the same rows. Delete that folder to start from new data. After a change to the code in `R/`, delete everything in it except `raw.rds`, `shifts.rds` and `penalties.rds`, which are the downloads.
 
 | Script | What it does | Needs |
 |---|---|---|
@@ -16,6 +16,7 @@ Run them from the project root, in this order. The first one downloads the feed 
 | `projections.R 2025`, then `projections.R 2026` | Player projections for one season | |
 | `projections_score.R` | Scores the projections | The two above |
 | `report.R` | Writes `docs/model_comparison.csv` | All of them |
+| `new_variables.R` | Tests new variables in the models on the site: `projections`, `xg`, `games`, or all three with no name. It reads `features.R`, which builds them from shifts, rosters and the play-by-play. Run one at a time the first time, while the cache fills | |
 
 ```
 Rscript benchmarks/xg_models.R ridge

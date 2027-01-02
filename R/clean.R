@@ -152,6 +152,8 @@ clean_shots <- function(events) {
       side_change = coalesce(rebound & sign(y_home) * sign(last_y) == -1, FALSE),
       behind_net = x_att > 89,
       outside_zone = x_att < 25,
+      # Only regular-season overtime is played three on three.
+      three_on_three = game_type == "regular" & period == 4,
       # The feed measures shots from the far half to the nearer net, which is the
       # wrong one. Measure every shot to the net it was aimed at.
       distance = sqrt((89 - x_att)^2 + y_att^2),
