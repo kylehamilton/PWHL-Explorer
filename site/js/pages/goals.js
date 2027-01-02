@@ -64,13 +64,15 @@ export async function render({ params }) {
   const stage = h('div', { class: 'stage' }), about = h('div', { class: 'stack', style: 'gap:10px' }), links = h('div', { class: 'btns' });
   const rows = h('ol', { class: 'feed goal-list', tabindex: 0, 'aria-label': 'Goals' }), more = h('div'), count = h('p', { class: 'soft', role: 'status' }), map = h('div');
 
-  // Nothing is loaded from YouTube until the visitor asks for a video.
+  // Nothing is loaded from YouTube until the visitor asks for a video. The plain
+  // youtube.com player can see a YouTube Premium sign-in. youtube-nocookie.com
+  // cannot, so members would get ads.
   const drawStage = () => {
     const g = at || list[0];
     if (!g) { stage.replaceChildren(); about.replaceChildren(h('p', { class: 'soft' }, 'No goals match these filters.')); links.replaceChildren(); return; }
     const v = videoParts(g.video), t = team(g.team);
     stage.replaceChildren(playing
-      ? h('iframe', { src: `https://www.youtube-nocookie.com/embed/${v.id}?start=${v.start}&autoplay=1&rel=0&playsinline=1`, title: `Video of the goal by ${g.player}, ${day(g.date)}`,
+      ? h('iframe', { src: `https://www.youtube.com/embed/${v.id}?start=${v.start}&autoplay=1&rel=0&playsinline=1`, title: `Video of the goal by ${g.player}, ${day(g.date)}`,
         allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture', allowfullscreen: true, referrerpolicy: 'strict-origin-when-cross-origin' })
       : h('button', { type: 'button', class: 'poster', style: `background:${t.dark};box-shadow:inset 0 -10px 0 ${t.pop}`, 'aria-label': `Play the goal by ${g.player}`, onclick: () => choose(g) },
         s('svg', { width: 72, height: 72, viewBox: '0 0 72 72', 'aria-hidden': 'true' }, s('circle', { cx: 36, cy: 36, r: 34, fill: 'rgba(255,255,255,.16)', stroke: '#fff', 'stroke-width': 3 }), s('path', { d: 'M29 23L51 36L29 49Z', fill: '#fff' })),
@@ -144,6 +146,6 @@ export async function render({ params }) {
       h('section', { class: 'card video' }, stage, about, links),
       h('section', { class: 'card list', 'aria-label': 'List of goals' }, count, rows, more),
       h('section', { class: 'card map' }, h('h2', null, 'Goal locations'), map)),
-    h('p', { class: 'soft small' }, 'The videos are the PWHL\u2019s full games on YouTube, set to start at each goal. The goal times come from ', h('a', { href: 'https://slotwork.com/', target: '_blank', rel: 'noopener' }, 'SlotWork'), '. Nothing loads from YouTube until you play a video.')
+    h('p', { class: 'soft small' }, 'The videos are the PWHL\u2019s full games on YouTube, set to start at each goal. The goal times come from ', h('a', { href: 'https://slotwork.com/', target: '_blank', rel: 'noopener' }, 'SlotWork'), '. Nothing loads from YouTube until you play a video. YouTube Premium members who still see ads can use Open on YouTube.')
   ] };
 }
