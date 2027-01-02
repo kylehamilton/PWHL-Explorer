@@ -16,19 +16,19 @@ function summary(p) {
   if (p.pct) {
     const best = (p.group === 'D' ? ['assists_60', 'xg_60', 'shots_60', 'blocked_shots_60', 'goals_60'] : ['goals_60', 'xg_60', 'assists_60', 'shots_60'])
       .filter((k) => p.pct[k] !== undefined).sort((a, b) => p.pct[b] - p.pct[a])[0];
-    const words = { goals_60: 'scoring goals', xg_60: 'getting to dangerous spots', assists_60: 'setting up goals', shots_60: 'getting shots on goal', blocked_shots_60: 'blocking shots' };
-    if (p.pct[best] >= 60) out.push(`Best at ${words[best]}, where she ranks ahead of ${Math.min(99, p.pct[best])}% of ${groupName(p.group)}.`);
-    else out.push(`Her rates sit near or below the middle for ${groupName(p.group)} so far.`);
-  } else out.push(`She has played ${Math.round(p.minutes)} minutes, too few to rank.`);
-  if (p.goals_above_xg >= 1.5) out.push(`She has ${fmt.d1(p.goals_above_xg)} more goals than her shots would predict${isCurrent() ? ', so her scoring may slow' : ''}.`);
-  else if (p.goals_above_xg <= -1.5) out.push(`She has ${fmt.d1(-p.goals_above_xg)} fewer goals than her shots would predict${isCurrent() ? ', so more may be coming' : ''}.`);
+    const words = { goals_60: 'goals', xg_60: 'expected goals', assists_60: 'assists', shots_60: 'shots on goal', blocked_shots_60: 'blocked shots' };
+    if (p.pct[best] >= 60) out.push(`Top ${Math.max(1, 100 - p.pct[best])}% of ${groupName(p.group)} in ${words[best]} per 60 minutes.`);
+    else out.push(`Middle or lower among ${groupName(p.group)} in goals, assists and ${p.group === 'D' ? 'blocked shots' : 'shots'} per 60 minutes.`);
+  } else out.push(`Not ranked: ${Math.round(p.minutes)} of the ${app.meta.min_minutes} minutes needed.`);
+  if (p.goals_above_xg >= 1.5) out.push(`${fmt.d1(p.goals_above_xg)} more goals than expected from her shots.`);
+  else if (p.goals_above_xg <= -1.5) out.push(`${fmt.d1(-p.goals_above_xg)} fewer goals than expected from her shots.`);
   return out.join(' ');
 }
 
 function ranks(p) {
-  if (!p.pct) return card(`Rankings among ${groupName(p.group)}`, h('p', { class: 'soft' }, `Rankings start at ${app.meta.min_minutes} minutes played. She has ${Math.round(p.minutes)}.`));
+  if (!p.pct) return card(`Rank among ${groupName(p.group)}`, h('p', { class: 'soft' }, `Needs ${app.meta.min_minutes} minutes played. She has ${Math.round(p.minutes)}.`));
   const keys = (app.analyst ? Object.keys(RANKED) : FAN_RANKS[p.group]).filter((k) => p.pct[k] !== undefined);
-  return card(`How she ranks among ${groupName(p.group)}`, keys.map((k) => h('div', { class: 'meter' },
+  return card(`Rank among ${groupName(p.group)}`, app.analyst ? null : h('p', { class: 'soft small' }, 'Per 60 minutes of ice time.'), keys.map((k) => h('div', { class: 'meter' },
     h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, app.analyst ? RANKED[k].label : RANKED[k].fan),
       h('span', null, app.analyst ? `${RANKED[k].fmt(p[k])}, percentile ${p.pct[k]}` : `Better than ${Math.min(99, p.pct[k])}%`)),
     h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, p.pct[k])}%` })))));
@@ -40,10 +40,9 @@ function projection(p) {
   const max = Math.max(q.high, q.pace, 6) * 1.12, at = (v) => 8 + (304 * v) / max;
   const label = (v, y, t, anchor) => s('text', { x: at(v), y, 'text-anchor': anchor || 'middle', fill: '#fff', 'font-size': 14 }, t);
   const pace = Math.round(q.pace);
-  const why = pace - q.mid >= 3 ? `Why below her current pace? ${plural(p.gp, 'game')} is a small sample, and hot starts usually cool off.`
-    : q.mid - pace >= 3 ? 'Why above her current pace? Slow starts usually even out.' : 'That is close to her current pace.';
-  return h('section', { class: 'card team' }, h('h2', null, 'Rest-of-season projection'),
-    h('p', { style: 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap' }, h('span', { style: 'font:700 64px/1 var(--head)' }, q.mid), h('span', { style: 'font-size:18px' }, `more points in ${plural(q.left, 'game')}`)),
+  const why = Math.abs(pace - q.mid) >= 3 ? `The projection is ${pace > q.mid ? 'below' : 'above'} her current pace because it is pulled toward the average for her position.` : null;
+  return h('section', { class: 'card team' }, h('h2', null, 'Projected points, rest of season'),
+    h('p', { style: 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap' }, h('span', { style: 'font:700 64px/1 var(--head)' }, q.mid), h('span', { style: 'font-size:18px' }, `points in the ${plural(q.left, 'game')} left`)),
     s('svg', { viewBox: '0 0 320 64', role: 'img', 'aria-label': `Projected points: ${q.mid}, with a likely range of ${q.low} to ${q.high}. Her current pace would give ${pace}.`, style: 'width:100%;max-width:460px;display:block' },
       s('line', { x1: 8, x2: 312, y1: 34, y2: 34, stroke: '#fff', 'stroke-opacity': 0.5, 'stroke-width': 2 }),
       s('rect', { x: at(q.low), y: 28, width: Math.max(2, at(q.high) - at(q.low)), height: 12, rx: 3, fill: '#fff', 'fill-opacity': 0.38 }),
@@ -51,11 +50,11 @@ function projection(p) {
       s('line', { x1: at(q.pace), x2: at(q.pace), y1: 18, y2: 46, style: 'stroke:var(--pop)', 'stroke-width': 4 }),
       label(q.pace, 12, `Current pace: ${pace}`, at(q.pace) > 250 ? 'end' : at(q.pace) < 60 ? 'start' : 'middle'),
       at(q.mid) - at(q.low) > 22 ? label(q.low, 61, q.low) : null, label(q.mid, 61, q.mid), at(q.high) - at(q.mid) > 22 ? label(q.high, 61, q.high) : null),
-    h('p', null, `Eight times out of ten, she should land between ${q.low} and ${q.high}.`), h('p', null, why));
+    h('p', null, `80% range: ${q.low} to ${q.high} points.`), why ? h('p', { class: 'small' }, why) : null);
 }
 
-const projectionTable = (p) => card('Projection detail', table({
-  rows: ['goals', 'assists', 'points'].map((k) => ({ k, ...p.projection[k] })), caption: `Added over the next ${plural(p.projection.points.left, 'game')}`,
+const projectionTable = (p) => card('Projected goals, assists and points', table({
+  rows: ['goals', 'assists', 'points'].map((k) => ({ k, ...p.projection[k] })), caption: `For the ${plural(p.projection.points.left, 'game')} left this season`,
   cols: [{ key: 'k', label: 'Stat', name: true, cell: (r) => r.k[0].toUpperCase() + r.k.slice(1) }, { key: 'now', label: 'So far' }, { key: 'mid', label: 'Median' },
     { key: 'most', label: '80% range', get: (r) => `${r.low} to ${r.high}` }, { key: 'half', label: '50% range', get: (r) => `${r.low50} to ${r.high50}` }, { key: 'pace', label: 'At pace', fmt: fmt.n }]
 }), h('p', { class: 'soft' }, { regression: 'A penalized Poisson regression on her shots, chances, ice time, role and age.', bayes: 'A Bayesian hierarchical model of goals and assists, with position, age, rookie status and team.' }[picked('projection').id] || 'The model pulls small samples toward the average for her position, and counts results from earlier seasons for less.'));
@@ -88,7 +87,7 @@ function splitsCard(more) {
   const draw = (k) => {
     if (k === 'strength') {
       box.replaceChildren(strengths.length ? table({
-        rows: strengths, caption: 'Non-empty-net shots on goal',
+        rows: strengths, caption: 'Shots on goal, empty nets excluded',
         cols: [
           { key: 'label', label: 'Situation', name: true },
           { key: 'shots', label: 'Shots' }, { key: 'goals', label: 'G', long: 'Goals' },
@@ -98,7 +97,7 @@ function splitsCard(more) {
       }) : h('p', { class: 'soft' }, 'No shots on goal yet.'));
     } else {
       box.replaceChildren(table({
-        rows: venues, caption: 'Regular season games',
+        rows: venues, caption: 'Regular season',
         cols: [
           { key: 'label', label: 'Location', name: true },
           { key: 'gp', label: 'GP' }, { key: 'goals', label: 'G' }, { key: 'assists', label: 'A' },
@@ -110,7 +109,7 @@ function splitsCard(more) {
     }
   };
   draw('strength');
-  return card('Splits', choices('Split by', [['strength', 'Strength'], ['venue', 'Home & away']], 'strength', draw), box);
+  return card('Power play, home and away', choices('Show', [['strength', 'Power play'], ['venue', 'Home and away']], 'strength', draw), box);
 }
 
 // How she has scored from season to season. Rates, not totals, because the
@@ -128,8 +127,8 @@ function careerCurve(seasons, name) {
     ? [{ name: 'Pts/60', color: 'var(--line)', v: rows.map((r) => r.p60) }, { name: 'xG/60', color: 'var(--main)', dash: '7 4', v: rows.map((r) => r.xg60) }]
     : [{ name: 'Points', color: 'var(--line)', v: rows.map((r) => r.ppg) }, { name: 'Goals', color: 'var(--main)', dash: '7 4', v: rows.map((r) => r.gpg) }];
   return [h('p', { class: 'soft small' }, app.analyst ? 'Points and expected goals per 60 minutes.' : 'Points and goals per game.'), trend({
-    series, dots: true, least: 0.2, xLabels: rows.map((r) => r.label),
-    label: `${name}'s season-by-season progression across ${rows.length} seasons.`,
+    series, dots: true, least: 0.2, xLabels: rows.map((r) => r.label.slice(2)),
+    label: `${name}'s numbers by season, over ${rows.length} seasons.`,
     tips: (i) => {
       const r = rows[i];
       return [`${r.label} (${team(r.team).abbr}, ${r.gp} GP)`,
@@ -147,7 +146,7 @@ export async function render({ ids: [id] }) {
     p ? null : h('option', { selected: true }, 'Choose a player'),
     all.map((t) => h('optgroup', { label: t.name }, list.filter((x) => x.team === t.id).sort((a, b) => a.name.localeCompare(b.name)).map((x) => h('option', { value: x.id, selected: x.id === id }, x.name))))));
   const pickTeam = select('Team', [...(p ? [] : [['', 'Choose a team']]), ...all.map((t) => [t.id, t.name])], p?.team ?? '', (v) => { if (v) location.hash = to('player', list.find((x) => x.team === +v).id); });
-  const picker = h('div', { class: 'controls' }, pickTeam, pickPlayer, p ? h('a', { class: 'btn', href: to('compare', id) }, 'Compare her') : null);
+  const picker = h('div', { class: 'controls' }, pickTeam, pickPlayer, p ? h('a', { class: 'btn', href: to('compare', id) }, 'Compare with another player') : null);
 
   if (!p) {
     // She may have played in another season: find out before giving up.
@@ -155,7 +154,7 @@ export async function render({ ids: [id] }) {
     for (const x of app.meta.seasons) { const hit = (await load(x.id + '/players.json')).find((q) => q.id === id); if (hit) found.push([x, hit]); }
     return {
       title: 'Player', view: [h('h1', null, found[0]?.[1].name || 'Player not found'),
-        h('p', { class: 'lead' }, found.length ? `She has no regular-season games in ${seasonLabel(app.season)}.` : 'No skater has that number. Goalies are on their own page.'),
+        h('p', { class: 'lead' }, found.length ? `She has no regular-season games in ${seasonLabel(app.season)}.` : 'No skater has that number. Goalies are listed on the Goalies page.'),
         found.length ? h('div', { class: 'btns' }, found.map(([x]) => h('a', { class: 'btn', href: `#player-${id}` + (x.id === app.meta.season ? '' : '-s' + x.id) }, `See ${x.label}`))) : null, picker]
     };
   }
@@ -176,23 +175,24 @@ export async function render({ ids: [id] }) {
       picker,
       h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' },
         h('div', { class: 'profile' }, portrait(p, t), h('div', { class: 'titles' }, h('p', { class: 'soft' }, teamLink(p.team, true), `, ${posName(p.pos).toLowerCase()}`),
-          h('h1', null, p.name)), h('p', { class: 'lead' }, summary(p)), shareButton(p.name, 'player', p.id)), stats(headline)),
+          h('h1', null, p.name)), h('p', { class: 'lead' }, summary(p)),
+          h('div', { class: 'btns under' }, isCurrent() && p.goals ? h('a', { class: 'btn', href: `${to('goals')}?player=${id}` }, 'Goal videos') : null, shareButton(p.name, 'player', p.id))), stats(headline)),
       h('div', { class: 'grid wide-narrow stretch' },
-        card('Where she shoots', shotExplorer(more.shots, more.games)),
+        card('Shot map', shotExplorer(more.shots, more.games)),
         h('div', { class: 'stack' }, ranks(p), isCurrent() ? projection(p) : null)),
       app.analyst ? h('div', { class: 'grid two' },
-        card('Goals against expected goals', h('p', { class: 'soft' }, 'Running total by game. A gap above the dashed line may not last.'), goalsVsXg(more.games),
+        card('Goals vs. expected goals by game', h('p', { class: 'soft' }, 'Season running totals.'), goalsVsXg(more.games),
           p.empty_net_goals ? h('p', { class: 'soft small' }, `Includes ${plural(p.empty_net_goals, 'empty-net goal')}, which ${p.empty_net_goals === 1 ? 'has' : 'have'} no xG.`) : null),
         h('div', { class: 'stack' }, p.projection?.points?.left && isCurrent() ? projectionTable(p) : null, p.talent ? finishing(p) : null)) : null,
       splitsCard(more),
       card('Game log', table({ cols: logCols, rows: more.games, sort: 'date', limit: 8 }), h('div', null, csvButton(`${p.name.replace(/\W+/g, '-').toLowerCase()}-${app.season}`, logCols, more.games))),
       h('div', { class: 'grid two' },
-        card('Season by season', careerCurve(more.seasons, p.name), table({
+        card('Career by season', careerCurve(more.seasons, p.name), table({
           rows: [...more.seasons].reverse(), rowClass: (r) => (r.season === app.season ? 'on' : null), cols: [
             { key: 'season', label: 'Season', name: true, nowrap: true, cell: (r) => h('a', { href: `#player-${id}` + (r.season === app.meta.season ? '' : '-s' + r.season) }, seasonLabel(r.season)) },
             { key: 'team', label: 'Team', left: true, get: (r) => team(r.team).abbr }, COLS.gp, COLS.goals, COLS.assists, COLS.points, ...(app.analyst ? [COLS.xg] : [COLS.shots])]
         })),
-        more.similar.length ? card('Plays like', h('p', { class: 'soft small' }, 'Closest match on scoring, shooting, passing, hits and blocks.'),
+        more.similar.length ? card('Similar players', h('p', { class: 'soft small' }, 'Matched on goals, shots, assists, hits and blocked shots.'),
           h('ul', { class: 'leaders' }, more.similar.map((x) => { const q = list.byId.get(x.similar_id); return h('li', null, playerLink(q), h('span', null, `${x.match}% match`)); })),
           h('a', { href: to('compare', id, more.similar[0].similar_id) }, `Compare ${last(p)} and ${last(list.byId.get(more.similar[0].similar_id))}`)) : null),
       app.analyst ? await modelChecks({ folded: true }) : null

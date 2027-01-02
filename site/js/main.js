@@ -11,6 +11,7 @@ import * as compare from './pages/compare.js';
 import * as goalies from './pages/goalies.js';
 import * as teams from './pages/teams.js';
 import * as games from './pages/games.js';
+import * as goals from './pages/goals.js';
 import * as predictions from './pages/predictions.js';
 import * as methods from './pages/methods.js';
 
@@ -22,11 +23,12 @@ const PAGES = {
   goalies: [goalies.render, 'goalies'], goalie: [goalies.renderOne, 'goalies'],
   teams: [teams.render, 'teams'], team: [teams.renderOne, 'teams'],
   games: [games.render, 'games'], game: [games.renderOne, 'games'],
+  goals: [goals.render, 'goals'],
   predictions: [predictions.render, 'predictions'],
   methods: [methods.render, 'methods']
 };
 const MENU = [['league', 'League'], ['players', 'Players'], ['compare', 'Compare'], ['goalies', 'Goalies'],
-  ['teams', 'Teams'], ['games', 'Game replay'], ['predictions', 'Predictions'], ['methods', 'Methods']];
+  ['teams', 'Teams'], ['games', 'Games'], ['goals', 'Goal videos'], ['predictions', 'Predictions'], ['methods', 'Methods']];
 
 const $ = (id) => document.getElementById(id);
 
@@ -85,6 +87,17 @@ async function show(keepPlace) {
   }
 }
 
+// On a phone the pages, season and options sit behind one Menu button.
+function startMenu() {
+  const row = $('top-row'), button = $('menu-button');
+  const open = (yes) => { row.toggleAttribute('data-open', yes); button.setAttribute('aria-expanded', String(yes)); };
+  button.addEventListener('click', () => open(!row.hasAttribute('data-open')));
+  $('nav').addEventListener('click', (e) => { if (e.target.closest('a')) open(false); });
+  addEventListener('hashchange', () => open(false));
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && row.hasAttribute('data-open') && $('options').hidden) { open(false); button.focus(); } });
+  addEventListener('pointerdown', (e) => { if (!e.composedPath().includes(row)) open(false); });
+}
+
 async function boot() {
   try {
     await start();
@@ -101,6 +114,7 @@ async function boot() {
   app.refresh = () => show(true);
   startOptions({ onLeaveMethods: () => { location.hash = 'league'; } });
   startSearch();
+  startMenu();
   watchDevice(app.refresh);
   $('season').replaceChildren(...app.meta.seasons.map((x) => h('option', { value: x.id }, x.label)));
   $('season').addEventListener('change', (e) => {

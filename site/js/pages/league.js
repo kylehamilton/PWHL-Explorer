@@ -7,6 +7,8 @@ import { teamColor } from '../theme.js';
 import { gameCard } from './games.js';
 import { loadTv } from '../slotwork.js';
 import { playoffStatus } from '../schedule.js';
+import { followed, followSelect, followCard } from '../follow.js';
+import { loadOddsHistory } from '../odds-history.js';
 
 // A letter for the eye, and the full words for screen readers.
 const MARKS = { clinched: ['x', 'ok', 'clinched a playoff place'], eliminated: ['e', 'limit', 'out of the playoffs'], pending: ['?', 'watch', 'qualification depends on a head-to-head tiebreak'] };
@@ -20,7 +22,7 @@ const markKey = (rows, status) => {
 };
 export const standingsTable = (rows, title, status = null) => table({
   caption: title, sort: 'rank', desc: false, rows,
-  rowClass: (r, i, by, down) => (by === 'rank' && !down && r.rank === 4 && status?.get(r.id)?.state !== 'pending' ? 'cut' : null),
+  rowClass: (r, i, by, down) => [by === 'rank' && !down && r.rank === 4 && status?.get(r.id)?.state !== 'pending' && 'cut', r.id === app.follow && 'on'].filter(Boolean).join(' ') || null,
   cols: [
     { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).name, cell: (r) => {
       const st = status?.get(r.id);
@@ -28,6 +30,8 @@ export const standingsTable = (rows, title, status = null) => table({
     } },
     { key: 'gp', label: 'GP', long: 'Games played' },
     { key: 'points', label: 'Pts', long: 'Points', cell: (r) => h('b', null, r.points) },
+    ...(isCurrent() ? [{ key: 'playoff_odds', label: 'Playoffs', long: 'Chance of making the playoffs',
+      get: (r) => status?.get(r.id)?.state === 'pending' ? null : r.playoff_odds, fmt: fmt.odds }] : []),
     { key: 'rw', label: 'W', long: 'Regulation wins, 3 points' },
     { key: 'otw', label: 'OTW', long: 'Overtime and shootout wins, 2 points', get: (r) => r.otw + r.sow },
     { key: 'otl', label: 'OTL', long: 'Overtime and shootout losses, 1 point' },
@@ -36,9 +40,7 @@ export const standingsTable = (rows, title, status = null) => table({
     { key: 'diff', label: 'Diff', long: 'Goal difference', get: (r) => r.gf - r.ga, fmt: fmt.signN },
     ...(app.analyst ? [{ key: 'xg_share', label: 'xG%', long: 'Share of expected goals', fmt: fmt.pct }] : []),
     { key: 'last_five', label: 'Last 5', long: 'Last five games, oldest first. O is an overtime or shootout loss', fixed: true },
-    { key: 'rank', label: 'Rank', long: 'Rank excluding head-to-head tiebreaks' },
-    ...(isCurrent() ? [{ key: 'playoff_odds', label: 'Playoffs', long: 'Chance of making the playoffs',
-      get: (r) => status?.get(r.id)?.state === 'pending' ? null : r.playoff_odds, fmt: fmt.odds }] : [])
+    { key: 'rank', label: 'Rank', long: 'Rank, before head-to-head tiebreaks' }
   ]
 });
 
@@ -51,7 +53,7 @@ function leaders(list) {
       h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${top[0][k] ? (100 * p[k]) / top[0][k] : 0}%;background:${teamColor(team(p.team))}` })))));
   };
   draw('points');
-  return card('Leaders', choices('Leaders in', kinds, 'points', draw), box, h('a', { href: to('players') }, 'All players'));
+  return card('Leaders', choices('Leaders in', kinds, 'points', draw), box, h('a', { href: to('players') }, 'All player stats'));
 }
 
 function milestones(list) {
@@ -65,7 +67,7 @@ function milestones(list) {
   }
   near.sort((a, b) => b.next / (b.k === 'goals' ? 1 : 2) - a.next / (a.k === 'goals' ? 1 : 2) || a.left - b.left);
   if (!near.length) return null;
-  return card('Milestone watch', h('p', { class: 'soft small' }, 'PWHL regular-season career totals.'),
+  return card('Upcoming milestones', h('p', { class: 'soft small' }, 'Regular-season career totals in the PWHL.'),
     h('ul', { class: 'leaders' }, near.slice(0, 6).map(({ p, k, next, left }) => h('li', null, playerLink(p),
       h('span', null, `${plural(left, k.slice(0, -1))} from ${next}`)))));
 }
@@ -74,7 +76,7 @@ function hot(list) {
   const typical = [...list].map((p) => p.gp).sort((a, b) => a - b)[Math.floor(list.length * 0.75)];
   if (!isCurrent() || typical < 9) return null; // too early: the last five games are most of the season
   const top = list.filter((p) => p.last5.gp >= 4).sort((a, b) => b.last5.points - a.last5.points || b.last5.goals - a.last5.goals).slice(0, 6);
-  return card('Hot right now', h('p', { class: 'soft small' }, 'Points in each player\u2019s last five games.'),
+  return card('Most points, last five games',
     h('ul', { class: 'leaders' }, top.map((p) => h('li', null, playerLink(p), h('b', null, `${p.last5.points} (${p.last5.goals}G, ${p.last5.assists}A)`)))));
 }
 
@@ -89,32 +91,34 @@ function chances(list) {
         x: (p) => p.xg_60, y: (p) => p.goals_60, fx: fmt.d2, fy: fmt.d2, xLabel: 'Expected goals per 60 minutes', yLabel: 'Goals per 60 minutes',
         label: `Goals against expected goals for ${rows.length} ${groupName(g)}. The numbers are in the table below.`
       }),
-      dataTable('Show the numbers', [COLS.name, COLS.xg60, COLS.g60, COLS.gax], [...rows].sort((a, b) => b.goals_60 - a.goals_60)));
+      dataTable(null, [COLS.name, { ...COLS.xg60, label: 'Expected/60' }, { ...COLS.g60, label: 'Goals/60' }, { ...COLS.gax, label: 'Above expected' }], [...rows].sort((a, b) => b.goals_60 - a.goals_60)));
   };
   draw('F');
-  return card('Who turns chances into goals?',
-    h('p', { class: 'soft' }, 'Right means better chances. Up means more goals. Players high on the left are scoring more than their shots suggest.'),
+  return card('Goals vs. expected goals',
+    h('p', { class: 'soft' }, 'Expected goals are the goals an average shooter would score from the same shots. Dashed lines mark the middle player at the position.'),
     choices('Position', [['F', 'Forwards'], ['D', 'Defenders']], 'F', draw), box);
 }
 
 export async function render() {
-  const [table_, list, games] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), loadTv()]);
+  const [table_, list, games, history] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), loadOddsHistory(), loadTv()]);
   const groups = [...new Set(table_.map((t) => t.conference))].sort();
   const done = games.filter((g) => g.final);
   const next = games.filter((g) => !g.final);
   const shown = isCurrent() ? done.slice(-4).reverse() : done.filter((g) => g.type === 'playoffs').slice(-4);
 
   const status = isCurrent() ? playoffStatus(table_, games) : null;
+  const mine = isCurrent() && followed() && table_.find((r) => r.id === app.follow);
   return {
     title: 'League',
     view: [
-      h('h1', null, `The ${seasonLabel(app.season)} season`),
+      h('div', { class: 'head' }, h('h1', null, `The ${seasonLabel(app.season)} season`), isCurrent() ? followSelect() : null),
+      mine ? followCard(mine, { games, history, status: status.get(mine.id), gameCard }) : null,
       h('section', { class: 'stack', style: 'gap:12px' },
-        h('h2', null, isCurrent() ? 'Latest results' : 'Last playoff games'),
+        h('h2', null, isCurrent() ? 'Latest results' : 'Final playoff games'),
         h('div', { class: 'games strip', tabindex: 0, role: 'region', 'aria-label': 'Results' }, shown.map(gameCard))),
-      next.length ? h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Coming up'),
-        h('div', { class: 'games strip', tabindex: 0, role: 'region', 'aria-label': 'Upcoming games' }, next.slice(0, 4).map(gameCard)), h('a', { href: to('predictions') }, 'All win odds')) : null,
-      h('div', { class: 'stack' }, groups.map((g) => h('section', { class: 'card' }, h('h2', null, g === 'League' ? 'Standings' : `${g}ern Conference`), standingsTable(table_.filter((t) => t.conference === g), g === 'League' ? 'Regular season' : 'The top four by rank make the playoffs.', status), markKey(table_.filter((t) => t.conference === g), status)))),
+      next.length ? h('section', { class: 'stack', style: 'gap:12px' }, h('h2', null, 'Upcoming games'),
+        h('div', { class: 'games strip', tabindex: 0, role: 'region', 'aria-label': 'Upcoming games' }, next.slice(0, 4).map(gameCard)), h('a', { href: to('predictions') }, 'More upcoming games')) : null,
+      h('div', { class: 'stack' }, groups.map((g) => h('section', { class: 'card' }, h('h2', null, g === 'League' ? 'Standings' : `${g}ern Conference`), standingsTable(table_.filter((t) => t.conference === g), g === 'League' ? 'Regular season' : 'The top four make the playoffs.', status), markKey(table_.filter((t) => t.conference === g), status)))),
       h('div', { class: 'grid three' }, leaders(list), hot(list), isCurrent() ? milestones(list) : null),
       chances(list)
     ]

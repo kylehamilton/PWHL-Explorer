@@ -1,5 +1,5 @@
-// Opens every kind of page in Chrome, in fan view on a phone and in analyst
-// mode on a desktop. Fails on a script error, a page that did not load, a
+// Opens every kind of page in Chrome, in fan view on a phone with a team followed,
+// and in analyst mode on a desktop. Fails on a script error, a page that did not load, a
 // missing number shown as text, or a page wider than the screen.
 // Needs Chrome or Edge. Set CHROME to its path if it is not found.
 import test, { after, before } from 'node:test';
@@ -14,7 +14,7 @@ const read = (path) => JSON.parse(readFileSync(`site/data/${path}.json`, 'utf8')
 const meta = read('meta'), now = meta.season, past = meta.seasons.find((s) => s.id !== now)?.id;
 const last = (list) => list.filter((g) => g.final).at(-1)?.id;
 const PAGES = ['league', 'players', `player-${read(now + '/players')[0].id}`, 'compare', 'goalies', `goalie-${read(now + '/goalies')[0].id}`,
-  'teams', `team-${read(now + '/teams')[0].id}`, 'games', `game-${last(read(now + '/games'))}`, 'predictions', 'methods',
+  'teams', `team-${read(now + '/teams')[0].id}`, 'games', `game-${last(read(now + '/games'))}`, 'goals', 'predictions', 'methods',
   ...(past ? [`league-s${past}`, `player-${read(past + '/players')[0].id}-s${past}`, `team-${read(past + '/teams')[0].id}-s${past}`,
     `game-${last(read(past + '/games'))}-s${past}`, `predictions-s${past}`] : [])];
 
@@ -101,7 +101,7 @@ for (const [name, width, height, analyst] of [['fan view on a phone', 390, 844, 
     await go('Runtime.enable');
     await go('Page.enable');
     await go('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
-    await go('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('analyst', '${analyst ? 'yes' : 'no'}'); } catch {}` });
+    await go('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('analyst', '${analyst ? 'yes' : 'no'}'); ${analyst ? '' : `localStorage.setItem('follow', '${read(now + '/teams')[0].id}');`} } catch {}` });
     for (const page of PAGES.filter((p) => analyst || p !== 'methods')) {
       await t.test(page, async () => {
         problems.length = 0;

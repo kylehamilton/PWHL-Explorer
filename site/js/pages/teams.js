@@ -1,11 +1,13 @@
 // Teams: all of them, and one page each.
 import { h, fmt, table, card, stats, day, dataTable, ordinal, choices } from '../ui.js';
 import { app, inSeason, players, team, to, isCurrent, seasonLabel } from '../data.js';
-import { teamList, badge, distinctColors } from '../theme.js';
-import { COLS } from '../metrics.js';
-import { heatMap, heatKey, teamShotMap, shotKey, trend, intervals } from '../charts.js';
-import { remainingSOS, playoffStatus } from '../schedule.js';
+import { teamList, badge } from '../theme.js';
+import { COLS, gsaxLabel } from '../metrics.js';
+import { heatMap, heatKey, teamShotMap, shotKey, teamLines, trend, intervals } from '../charts.js';
+import { remainingSOS, scheduleRank, playoffStatus } from '../schedule.js';
+import { loadOddsHistory, teamOddsByDate } from '../odds-history.js';
 import { shareButton } from '../share.js';
+import { followButton } from '../follow.js';
 
 const record = (t) => `${t.rw}-${t.otw + t.sow}-${t.otl}-${t.rl}`;
 const place = (t) => (t.conference === 'League' ? `${ordinal(t.rank)} place` : `${ordinal(t.rank)} in the ${t.conference}`);
@@ -21,27 +23,17 @@ function eloSeasonCard(rows) {
     const members = rows.filter((r) => r.conference === conf && hist.get(r.id).length).sort((a, b) => (b.elo ?? 1500) - (a.elo ?? 1500));
     const maxLen = Math.max(...members.map((r) => (hist.get(r.id) || []).length));
     if (maxLen < 2) { box.replaceChildren(h('p', { class: 'soft' }, 'Not enough games yet.')); return; }
-    const colors = distinctColors(members.map((r) => team(r.id)));
-    const dashes = [null, '7 3', '3 3', null, '7 3', '3 3', null, '7 3'];
-    const series = members.map((r, i) => {
-      const pts = hist.get(r.id) || [];
-      const vals = pts.map((p) => p.elo);
-      return { name: team(r.id).abbr, full: team(r.id).city, color: colors[i], dash: dashes[i % dashes.length], v: vals };
-    });
-    box.replaceChildren(
-      trend({
-        series, tight: true, refLine: 1500, refLabel: '1500 avg', formatTick: fmt.n,
-        xLabels: Array.from({ length: maxLen }, (_, i) => (i === 0 ? 'Start' : i === maxLen - 1 ? `Game ${i}` : '')),
-        label: `Elo rating history across the season for ${conf === 'League' ? 'all teams' : conf + 'ern Conference'}.`,
-        tips: (i) => [i === 0 ? 'Season start' : `After game ${i}`, series.filter((s_) => i < s_.v.length).map((s_) => `${s_.full}: ${fmt.n(s_.v[i])}`)]
-      }),
-      h('ul', { class: 'key' }, series.map((s_) => h('li', null, h('span', { class: s_.dash ? 'dash' : 'solid-line', style: `border-color:${s_.color}` }), s_.full)))
-    );
+    box.replaceChildren(...teamLines(members.map((r) => ({ id: r.id, v: hist.get(r.id).map((p) => p.elo) })), {
+      format: fmt.n, tight: true, refLine: 1500,
+      xLabels: Array.from({ length: maxLen }, (_, i) => (i === 0 ? 'Preseason' : i === maxLen - 1 ? `Game ${i}` : '')),
+      label: `Team rating after each game, ${conf === 'League' ? 'all teams' : conf + 'ern Conference'}.`,
+      tipTitle: (i) => (i === 0 ? 'Before the season' : `After game ${i}`)
+    }));
   };
   draw(groups[0]);
-  return card('Elo rating over the season',
-    h('p', { class: 'soft small' }, 'Team Elo trajectory by game played. 1500 is league average.'),
-    groups.length > 1 ? choices('Conference', groups.map((g) => [g, g === 'League' ? 'All teams' : `${g}ern`]), groups[0], draw) : null,
+  return card('Team rating after each game',
+    h('p', { class: 'soft small' }, 'Elo ratings go up with a win and down with a loss. The dashed line is an average team, at 1500.'),
+    groups.length > 1 ? choices('Conference', groups.map((g) => [g, g === 'League' ? 'All teams' : `${g}ern Conference`]), groups[0], draw) : null,
     box);
 }
 
@@ -61,7 +53,7 @@ export async function render() {
     return h('div', { class: 'stack', style: 'gap:14px' }, choices('Strength', [['net', 'Overall'], ['for', 'Attack'], ['against', 'Defense']], 'net', draw), box);
   };
   return { title: 'Teams', view: [
-    h('div', { class: 'titles' }, h('h1', null, 'Teams'), h('p', { class: 'lead' }, 'Records show regulation wins, overtime wins, overtime losses and regulation losses.')),
+    h('div', { class: 'titles' }, h('h1', null, 'Teams'), h('p', { class: 'lead' }, 'Records are regulation wins, overtime wins, overtime losses and regulation losses.')),
     h('div', { class: 'teams-grid' }, teamList().filter((t) => by.has(t.id)).map((t) => { const r = by.get(t.id); return h('a', { class: 'team-card', href: to('team', t.id) },
       h('h3', { style: `background:${t.dark};box-shadow:inset 0 -5px 0 ${t.pop}` }, t.name), h('p', null, h('b', null, `${r.points} points`), `, ${place(r)}`, h('br'), `${record(r)}, ${r.gf} goals for and ${r.ga} against`)); })),
     app.analyst && rows.some((r) => r.strength) ? card('Estimated team strength', h('p', { class: 'prose' }, 'Goals for minus goals against per game, in regulation on neutral ice against an average team. It comes from a Bayesian model of every score since 2023-24, and expansion teams start at average.'), strengthPick()) : null,
@@ -73,25 +65,23 @@ export async function render() {
       { key: 'pp_pct', label: 'PP%', long: 'Power-play percentage', fmt: fmt.pct }, { key: 'pk_pct', label: 'PK%', long: 'Penalty-kill percentage', fmt: fmt.pct }, { key: 'faceoff_pct', label: 'FO%', long: 'Faceoff win percentage', fmt: fmt.pct },
       ...(isCurrent() ? [
         { key: 'elo', label: 'Elo', long: 'Elo rating, 1500 is average', fmt: fmt.n },
-        { key: 'sos', label: 'Rem. SOS', long: 'Average Elo of remaining regular-season opponents', get: (r) => sos.get(r.id)?.elo, fmt: fmt.n },
+        { key: 'sos', label: 'Opp. rating', long: 'Strength of remaining opponents: their average Elo rating', get: (r) => sos.get(r.id)?.elo, fmt: fmt.n },
         { key: 'rating', label: 'Goal rating', long: 'Goals better than average per game', fmt: (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v) }
       ] : [])] })) : null
   ] };
 }
 
 export async function renderOne({ ids: [id] }) {
-  const [rows, list, season, allGames] = await Promise.all([inSeason('teams.json'), players(), inSeason('season.json'), inSeason('games.json')]);
+  const [rows, list, season, allGames, oddsHistory] = await Promise.all([inSeason('teams.json'), players(), inSeason('season.json'), inSeason('games.json'), loadOddsHistory()]);
   const r = rows.find((x) => x.id === id), t = team(id);
   if (!r) return { title: t.name, team: t, view: [h('h1', null, t.name), h('p', { class: 'lead' }, `This team did not play in ${seasonLabel(app.season)}.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: to('teams') }, 'See the teams that did'))] };
   const more = await inSeason(`teams/${id}.json`);
   const reg = more.games.filter((g) => g.type === 'regular');
   const mates = list.filter((p) => p.team === id);
   const goalies = (await inSeason('goalies.json')).filter((g) => g.team === id);
-  const [creates, allows, is] = isCurrent() ? ['creates', 'allows', 'is'] : ['created', 'allowed', 'was'];
-  const side = r.xg_share >= 0.52 ? `${creates} better chances than it ${allows}` : r.xg_share <= 0.48 ? `${allows} better chances than it ${creates}` : `${is} close to even on chances`;
   const pending = isCurrent() && playoffStatus(rows, allGames).get(id)?.state === 'pending';
-  const odds = fmt.odds(r.playoff_odds).toLowerCase();
-  const words = !r.gp ? 'No regular-season games played yet.' : `${t.city} ${side}, with ${fmt.pct(r.xg_share)} of the expected goals in its games.${pending ? ' Qualification depends on a head-to-head tiebreak.' : isCurrent() && r.playoff_odds != null ? ` It makes the playoffs in ${odds} of simulated seasons.` : ''}`;
+  const xgPlace = 1 + rows.filter((x) => x.xg_share > r.xg_share).length;
+  const words = !r.gp ? 'No regular-season games played yet.' : `${fmt.pct(r.xg_share)} of the expected goals in its games, ${ordinal(xgPlace)} of ${rows.length} teams.${pending ? ' Qualification depends on a head-to-head tiebreak.' : ''}`;
   // Five-game average of expected goals for and against.
   const roll = reg.map((g, i) => { const w = reg.slice(Math.max(0, i - 4), i + 1); return { i: i + 1, f: w.reduce((a, b) => a + b.xg, 0) / w.length, a: w.reduce((x, b) => x + b.xga, 0) / w.length, g }; });
 
@@ -120,45 +110,49 @@ export async function renderOne({ ids: [id] }) {
   const special = [['Power play', r.pp_pct, `${r.pp_goals} goals on ${r.pp_chances} chances`, 'pp_pct'], ['Penalty kill', r.pk_pct, `${r.pk_goals} allowed on ${r.pk_chances} chances`, 'pk_pct'], ['Faceoffs', r.faceoff_pct, `${r.faceoff_wins} won of ${r.faceoff_attempts}`, 'faceoff_pct']];
 
   const hist = more.elo_history || [];
-  const eloCard = hist.length >= 2 ? card('Elo rating over the season',
-    h('p', { class: 'soft small' }, 'Rating after each game played. 1500 is league average.'),
+  const oddsCard = isCurrent() ? teamOddsByDate(oddsHistory, id) : null;
+  // Fans get the playoff odds here. The rating behind them is for analysts, and
+  // for seasons with no odds by date.
+  const eloCard = hist.length >= 2 && (app.analyst || !oddsCard) ? card('Team rating after each game',
+    h('p', { class: 'soft small' }, 'Elo ratings go up with a win and down with a loss. The dashed line is an average team, at 1500.'),
     trend({
       series: [{ name: 'Elo', color: 'var(--line)', v: hist.map((x) => x.elo) }],
-      tight: true, refLine: 1500, refLabel: '1500 avg', formatTick: fmt.n,
-      xLabels: hist.map((x, i) => (i === 0 ? 'Start' : i === hist.length - 1 ? `Game ${i}` : '')),
+      tight: true, refLine: 1500, formatTick: fmt.n,
+      xLabels: hist.map((x, i) => (i === 0 ? 'Preseason' : i === hist.length - 1 ? `Game ${i}` : '')),
       label: `${t.city}'s Elo rating across ${hist.length - 1} games.`,
-      tips: (i) => [hist[i].date ? day(hist[i].date) : 'Season start', [`Elo: ${fmt.n(hist[i].elo)}`]]
+      tips: (i) => [hist[i].date ? day(hist[i].date) : 'Before the season', [`Elo: ${fmt.n(hist[i].elo)}`]]
     })) : null;
 
-  const sos = isCurrent() ? remainingSOS(rows, allGames).get(id) : null;
+  const sos = isCurrent() ? remainingSOS(rows, allGames) : null, hard = sos && scheduleRank(sos, id);
 
   return {
     title: t.name, team: t, view: [
-      h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'titles', style: 'flex:1 1 320px' }, h('p', { class: 'soft' }, place(r)), h('h1', null, t.name), h('p', { class: 'lead' }, words), shareButton(t.name, 'team', t.id)),
+      h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' }, h('div', { class: 'titles', style: 'flex:1 1 min(520px,100%)' }, h('p', { class: 'soft' }, place(r)), h('h1', null, t.name), h('p', { class: 'lead' }, words),
+        h('div', { class: 'btns' }, followButton(t), isCurrent() && reg.length ? h('a', { class: 'btn', href: `${to('goals')}?team=${id}` }, 'Goal videos') : null, shareButton(t.name, 'team', t.id))),
         stats([['Points', r.points], ['Record', record(r)], ['Goals', `${r.gf}–${r.ga}`],
           ...(isCurrent() && !pending && r.playoff_odds != null ? [['Playoff odds', fmt.odds(r.playoff_odds)]] : []),
           ...(isCurrent() && r.title_odds != null ? [['Walter Cup odds', fmt.odds(r.title_odds)]] : []),
-          ...(sos?.elo ? [['Remaining SOS', fmt.n(sos.elo)]] : [])])),
+          ...(hard ? [['Strength of remaining opponents', `${ordinal(hard.rank)} of ${hard.of}`]] : [])])),
       reg.length ? h('div', { class: 'grid wide-narrow' },
-        card('Shots compared with average',
+        card('Shot map vs. league average',
           h('div', { class: 'controls' },
             choices('Shots', [['for', 'Shots taken'], ['against', 'Shots allowed']], 'for', (v) => { shotSide = v; drawMap(); }),
             choices('View', [['heat', 'Heat map'], ['dots', 'Shot dots']], 'heat', (v) => { mapView = v; drawMap(); })),
-          heat, heatLegend, h('p', { class: 'soft small' }, `Per game, over ${reg.length} games. With a mouse, hover over the rink for zone rates.${reg.length < 12 ? ' Early in a season this map moves around a lot.' : ''}`)),
+          heat, heatLegend, h('p', { class: 'soft small' }, `Shots per game, over ${reg.length} games.${matchMedia('(hover: hover)').matches ? ' Hover over the rink for numbers.' : ''}`)),
         h('div', { class: 'stack' },
           card('Special teams and faceoffs', special.map(([name, v, note, k]) => h('div', { class: 'meter' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, name), h('span', null, fmt.pct(v))),
             h('div', { class: 'bar', 'aria-hidden': 'true', style: 'position:relative' }, h('i', { style: `width:${100 * (v ?? 0)}%` }), h('span', { style: `position:absolute;left:${100 * leagueAvg[k]}%;top:-4px;height:18px;width:3px;background:var(--ink);box-shadow:0 0 0 1px var(--card)` })), h('span', { class: 'soft small' }, `${note}. League average ${fmt.pct(leagueAvg[k])}`)))),
-          card('Chances by game', h('p', { class: 'soft small' }, 'Expected goals per game, averaged over the last five games.'),
-            trend({ series: [{ name: 'Created', color: 'var(--bar)', v: roll.map((d) => d.f) }, { name: 'Allowed', color: 'var(--soft)', dash: '7 4', v: roll.map((d) => d.a) }],
-              label: `${t.city}'s expected goals created and allowed, as a five-game average.`, tips: (i) => [`${day(roll[i].g.date)}, ${roll[i].g.home ? 'vs' : 'at'} ${team(roll[i].g.opponent).city}`, [`${fmt.d1(roll[i].f)} created`, `${fmt.d1(roll[i].a)} allowed`]] }),
-            dataTable(null, [{ key: 'i', label: 'Game', name: true }, { key: 'f', label: 'Created', fmt: fmt.d2 }, { key: 'a', label: 'Allowed', fmt: fmt.d2 }], roll)),
-          eloCard)) : null,
-      card('Skaters', table({ cols: [COLS.name, COLS.pos, COLS.gp, COLS.goals, COLS.assists, COLS.points, COLS.shots, ...(app.analyst ? [COLS.toi, COLS.xg, COLS.gax, COLS.xg60] : [])].map((c) => (c.key === 'name' ? { ...c, cell: (p) => h('a', { href: to('player', p.id) }, p.name) } : c)), rows: mates, sort: 'points' })),
-      card('Goalies', table({ cols: [{ key: 'name', label: 'Goalie', name: true, cell: (g) => h('a', { href: to('goalie', g.id) }, g.name) }, { key: 'gp', label: 'GP', long: 'Games played' }, { key: 'save_pct', label: 'SV%', long: 'Save percentage', fmt: fmt.sv }, { key: 'saved_above_xg', label: 'GSAx', long: 'Goals saved above expected', fmt: fmt.sign }], rows: goalies, sort: 'gp' })),
+          card('Expected goals by game', h('p', { class: 'soft small' }, 'Five-game average.'),
+            trend({ series: [{ name: 'For', color: 'var(--bar)', v: roll.map((d) => d.f) }, { name: 'Against', color: 'var(--soft)', dash: '7 4', v: roll.map((d) => d.a) }],
+              label: `${t.city}'s expected goals for and against, as a five-game average.`, tips: (i) => [`${day(roll[i].g.date)}, ${roll[i].g.home ? 'vs' : 'at'} ${team(roll[i].g.opponent).city}`, [`${fmt.d1(roll[i].f)} for`, `${fmt.d1(roll[i].a)} against`]] }),
+            dataTable(null, [{ key: 'i', label: 'Game', name: true }, { key: 'f', label: 'For', fmt: fmt.d2 }, { key: 'a', label: 'Against', fmt: fmt.d2 }], roll)),
+          oddsCard, eloCard)) : null,
+      card('Skaters', table({ cols: [COLS.name, COLS.pos, COLS.gp, COLS.goals, COLS.assists, COLS.points, COLS.shots, ...(app.analyst ? [COLS.toi, COLS.xg, COLS.gax, COLS.xg60] : [])].map((c) => (c.key === 'name' ? { ...c, cell: (p) => [h('a', { href: to('player', p.id) }, p.name), h('span', { class: 'sub' }, p.pos)] } : c)), rows: mates, sort: 'points', limit: 10 })),
+      card('Goalies', table({ cols: [{ key: 'name', label: 'Goalie', name: true, cell: (g) => h('a', { href: to('goalie', g.id) }, g.name) }, { key: 'gp', label: 'GP', long: 'Games played' }, { key: 'save_pct', label: 'SV%', long: 'Save percentage', fmt: fmt.sv }, { key: 'saved_above_xg', label: gsaxLabel(), long: 'Goals saved above expected', fmt: fmt.sign }], rows: goalies, sort: 'gp' })),
       card('Results', table({ rows: more.games, sort: 'date', limit: 10, cols: [
         { key: 'date', label: 'Date', name: true, nowrap: true, cell: (g) => h('a', { href: to('game', g.game_id) }, day(g.date)) }, { key: 'opponent', label: 'Opponent', left: true, get: (g) => (g.home ? 'vs ' : 'at ') + team(g.opponent).city },
         { key: 'won', label: 'Result', left: true, get: (g) => `${g.won ? 'Won' : 'Lost'} ${g.gf}–${g.ga}${g.decided === 'regulation' ? '' : g.decided === 'shootout' ? ' (SO)' : ' (OT)'}` }, { key: 'shots', label: 'Shots', get: (g) => g.shots, cell: (g) => `${g.shots}–${g.shots_against}` },
-        { key: 'xg', label: 'xG', long: 'Expected goals', cell: (g) => `${fmt.d1(g.xg)}–${fmt.d1(g.xga)}` }, ...(more.games.some((g) => g.type === 'playoffs') ? [{ key: 'type', label: 'Type', left: true, get: (g) => (g.type === 'playoffs' ? 'Playoffs' : 'Regular') }] : [])] }))
+        { key: 'xg', label: 'xG', long: 'Expected goals', wide: true, cell: (g) => `${fmt.d1(g.xg)}–${fmt.d1(g.xga)}` }, ...(more.games.some((g) => g.type === 'playoffs') ? [{ key: 'type', label: 'Type', left: true, get: (g) => (g.type === 'playoffs' ? 'Playoffs' : 'Regular') }] : [])] }))
     ]
   };
 }

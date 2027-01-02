@@ -103,4 +103,25 @@ export function distinctColors(list) {
   }
   return used;
 }
+
+// Lines for many teams at once. Every team gets one of its own colors, picked so
+// that look-alikes are avoided, above all the closest ones. The answer depends only on
+// which teams are shown, so a team keeps its color from chart to chart.
+const lineCache = new Map();
+export function lineColors(ids) {
+  const order = [...ids].sort((a, b) => a - b), key = order.join() + isDark();
+  if (!lineCache.has(key)) {
+    const options = order.map((id) => { const t = app.teams.get(id); return [...new Set([t.main, t.goal, t.dark, t.pop, t.saved].map((c) => readable(c, 3)))].filter((c) => strength(c) > 0.03); })
+      .map((list, i) => (list.length ? list : [readable(app.teams.get(order[i]).dark, 3)]));
+    let best = null, least = Infinity;
+    const walk = (chosen, cost) => {
+      if (cost >= least) return;
+      if (chosen.length === order.length) { best = chosen; least = cost; return; }
+      for (const c of options[chosen.length]) walk([...chosen, c], chosen.reduce((sum, x) => sum + Math.max(apart(x, c), 1) ** -4, cost));
+    };
+    walk([], 0);
+    lineCache.set(key, new Map(order.map((id, i) => [id, best[i]])));
+  }
+  return ids.map((id) => lineCache.get(key).get(id));
+}
 export const teamList = () => [...app.teams.values()].sort((a, b) => a.name.localeCompare(b.name));

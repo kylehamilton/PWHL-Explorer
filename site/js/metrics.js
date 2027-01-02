@@ -1,17 +1,17 @@
 // Names and formats for player statistics, shared by several pages.
 import { h, fmt } from './ui.js';
-import { team, to } from './data.js';
+import { app, team, to } from './data.js';
 import { badge } from './theme.js';
 
 // Ranked against players at the same position. `fan` is the plain-language name.
 export const RANKED = {
-  goals_60: { label: 'Goals per 60', fan: 'Scoring', fmt: fmt.d2 },
-  xg_60: { label: 'xG per 60', fan: 'Creating chances', fmt: fmt.d2 },
+  goals_60: { label: 'Goals per 60', fan: 'Goals', fmt: fmt.d2 },
+  xg_60: { label: 'xG per 60', fan: 'Expected goals', fmt: fmt.d2 },
   xg_per_shot: { label: 'xG per shot', fan: 'Shot quality', fmt: fmt.d2 },
-  shots_60: { label: 'Shots per 60', fan: 'Shooting often', fmt: fmt.d1 },
-  assists_60: { label: 'Assists per 60', fan: 'Playmaking', fmt: fmt.d2 },
-  blocked_shots_60: { label: 'Blocks per 60', fan: 'Blocking shots', fmt: fmt.d2 },
-  penalty_minutes_60: { label: 'Penalty minutes per 60', fan: 'Staying out of the box', fmt: fmt.d2 }
+  shots_60: { label: 'Shots per 60', fan: 'Shots', fmt: fmt.d1 },
+  assists_60: { label: 'Assists per 60', fan: 'Assists', fmt: fmt.d2 },
+  blocked_shots_60: { label: 'Blocks per 60', fan: 'Blocked shots', fmt: fmt.d2 },
+  penalty_minutes_60: { label: 'Penalty minutes per 60', fan: 'Fewest penalty minutes', fmt: fmt.d2 }
 };
 export const FAN_RANKS = { F: ['goals_60', 'xg_60', 'assists_60', 'penalty_minutes_60'], D: ['assists_60', 'xg_60', 'blocked_shots_60', 'penalty_minutes_60'] };
 export const groupName = (g) => (g === 'D' ? 'defenders' : 'forwards');
@@ -21,14 +21,18 @@ export const posName = (p) => POS[p] || p;
 export const playerLink = (p) => h('a', { class: 'who', href: to('player', p.id) }, badge(team(p.team)), p.name);
 export const teamLink = (id, full) => h('a', { class: 'who', href: to('team', id) }, badge(team(id)), full ? team(id).name : team(id).city);
 
+// Goals saved above expected: the short name is for analysts.
+export const gsaxLabel = () => (app.analyst ? 'GSAx' : 'Goals saved');
+
 // "a 72%" or "an 84%", so the sentence reads properly.
 export const percentLikely = (v) => { const n = Math.min(99, Math.max(1, Math.round(v * 100))); return `${n === 8 || n === 11 || n === 18 || (n >= 80 && n < 90) ? 'an' : 'a'} ${n}%`; };
 
 const perMinute = (p, k) => (60 * p[k]) / p.minutes;
 export const COLS = {
-  name: { key: 'name', label: 'Player', name: true, cell: playerLink },
-  team: { key: 'team', label: 'Team', left: true, get: (p) => team(p.team).abbr, long: 'Team' },
-  pos: { key: 'pos', label: 'Pos', long: 'Position', left: true },
+  // Phones show the team and position under the name, in place of two columns.
+  name: { key: 'name', label: 'Player', name: true, cell: (p) => [playerLink(p), h('span', { class: 'sub' }, `${team(p.team).abbr}, ${p.pos}`)] },
+  team: { key: 'team', label: 'Team', left: true, get: (p) => team(p.team).abbr, long: 'Team', wide: true },
+  pos: { key: 'pos', label: 'Pos', long: 'Position', left: true, wide: true },
   gp: { key: 'gp', label: 'GP', long: 'Games played' },
   toi: { key: 'toi', label: 'Min/GP', long: 'Minutes per game', get: (p) => p.minutes / p.gp, fmt: fmt.d1 },
   goals: { key: 'goals', label: 'G', long: 'Goals' },
@@ -36,7 +40,7 @@ export const COLS = {
   points: { key: 'points', label: 'P', long: 'Points' },
   shots: { key: 'shots', label: 'Shots', long: 'Shots on goal' },
   xg: { key: 'xg', label: 'xG', long: 'Expected goals', fmt: fmt.d1 },
-  gax: { key: 'goals_above_xg', label: 'G−xG', long: 'Goals above expected, without empty-net goals', fmt: fmt.sign },
+  gax: { key: 'goals_above_xg', label: 'G−xG', long: 'Goals above expected, empty nets excluded', fmt: fmt.sign },
   g60: { key: 'goals_60', label: 'G/60', long: 'Goals per 60 minutes', fmt: fmt.d2 },
   a60: { key: 'assists_60', label: 'A/60', long: 'Assists per 60 minutes', fmt: fmt.d2 },
   xg60: { key: 'xg_60', label: 'xG/60', long: 'Expected goals per 60 minutes', fmt: fmt.d2 },

@@ -56,6 +56,20 @@ export const day = (iso, long) => {
     ? { weekday: 'long', month: 'long', day: 'numeric' }
     : { month: 'short', day: 'numeric' });
 };
+// The feed gives start times as Eastern, such as "7:00 pm EST". These show them
+// in the visitor's own time zone. zone is only for tests.
+const ZONES = { EST: -5, EDT: -4, CST: -6, CDT: -5, MST: -7, MDT: -6, PST: -8, PDT: -7 };
+export function startTime(g) {
+  const m = /^(\d{1,2}):(\d\d) (am|pm) ([A-Z]{3})$/i.exec(g.status || '');
+  if (!m || !(m[4].toUpperCase() in ZONES)) return null;
+  const [y, mo, d] = g.date.split('-').map(Number), hour = (+m[1] % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0);
+  return new Date(Date.UTC(y, mo - 1, d, hour - ZONES[m[4].toUpperCase()], +m[2]));
+}
+export function startText(g, zone) {
+  const at = startTime(g), date = { weekday: 'short', month: 'short', day: 'numeric' };
+  if (!at) return `${new Date(g.date + 'T00:00:00Z').toLocaleDateString('en-US', { ...date, timeZone: 'UTC' })}, ${/^\d/.test(g.status) ? g.status : 'time to be set'}`;
+  return at.toLocaleDateString('en-US', { ...date, timeZone: zone }) + ', ' + at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone, timeZoneName: 'short' });
+}
 export const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 >> 3 ^ 1) && n % 10] || 'th');
 export const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 
@@ -76,13 +90,26 @@ export function tip(node, title, lines) {
   return node;
 }
 
+// Scrolls sideways when it has to, with a fade at the right edge while there is
+// more to see.
+function scroller(props, kid) {
+  const inner = h('div', { class: 'scroll', ...props }, kid), outer = h('div', { class: 'scroller' }, inner);
+  const check = () => outer.setAttribute('data-more', String(inner.scrollWidth - inner.clientWidth - inner.scrollLeft > 4));
+  inner.addEventListener('scroll', check, { passive: true });
+  new ResizeObserver(check).observe(inner);
+  return outer;
+}
+
 // ---- Sortable table ----
-// cols: [{key, label, long, fmt, left, get, cell, csv}]
+// cols: [{key, label, long, fmt, left, get, cell, csv, wide}]
+// wrapHead: lets long column names take two lines on a phone.
+// wide: true leaves the column out on phones, so the main numbers fit.
 // memory: an object that keeps the visitor's sort when the table is drawn again.
-export function table({ cols, rows, caption, label, sort, desc = true, limit, rowClass, wrap, memory = {} }) {
+export function table({ cols, rows, caption, label, sort, desc = true, limit, rowClass, wrap, wrapHead, memory = {} }) {
   let by = memory.by ?? sort, down = memory.down ?? desc, showAll = !limit;
   const box = h('div', { class: 'stack', style: 'gap:10px' });
   const value = (c, r) => (c.get ? c.get(r) : r[c.key]);
+  const classes = (c) => [c.name ? 'name' : c.left && 'l', c.nowrap && 'nw', c.wide && 'wide'].filter(Boolean).join(' ') || null;
   const draw = (focusKey) => {
     const sorted = [...rows];
     const col = cols.find((c) => c.key === by);
@@ -96,7 +123,7 @@ export function table({ cols, rows, caption, label, sort, desc = true, limit, ro
     }
     const shown = showAll ? sorted : sorted.slice(0, limit);
     const headRow = h('tr', null, cols.map((c) => h('th', {
-      scope: 'col', class: c.name ? 'name' : c.left ? 'l' : null, title: c.long,
+      scope: 'col', class: classes(c), title: c.long,
       'aria-sort': c.key === by ? (down ? 'descending' : 'ascending') : null
     }, sort === undefined || c.fixed ? c.label : h('button', {
       type: 'button', class: 'sort', 'data-k': c.key, 'aria-label': c.long || c.label,
@@ -105,11 +132,11 @@ export function table({ cols, rows, caption, label, sort, desc = true, limit, ro
     const body = shown.map((r, i) => h('tr', { class: rowClass ? rowClass(r, i, by, down) : null, role: wrap ? 'row' : null }, cols.map((c) => {
       const v = value(c, r);
       const content = c.cell ? c.cell(r, i) : c.fmt ? c.fmt(v) : v ?? '–';
-      return c.name ? h('th', { scope: 'row', class: 'name' + (c.nowrap ? ' nw' : ''), role: wrap ? 'rowheader' : null }, content) : h('td', { class: c.left ? 'l' : null, role: wrap ? 'cell' : null }, content);
+      return c.name ? h('th', { scope: 'row', class: classes(c), role: wrap ? 'rowheader' : null }, content) : h('td', { class: classes(c), role: wrap ? 'cell' : null }, content);
     })));
     box.replaceChildren(
-      h('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': caption || label || 'Table' },
-        h('table', { class: wrap ? 'wrap' : null, role: wrap ? 'table' : null }, caption ? h('caption', null, caption) : null,
+      scroller({ tabindex: 0, role: 'region', 'aria-label': caption || label || 'Table' },
+        h('table', { class: wrap ? 'wrap' : wrapHead ? 'wrap-head' : null, role: wrap ? 'table' : null }, caption ? h('caption', null, caption) : null,
           h('thead', null, headRow), h('tbody', null, body))),
       !showAll && rows.length > limit
         ? h('button', { type: 'button', class: 'btn', style: 'align-self:start', onclick: () => { showAll = true; draw(); } }, `Show all ${rows.length}`)
@@ -123,7 +150,7 @@ export function table({ cols, rows, caption, label, sort, desc = true, limit, ro
 
 // A chart's numbers, tucked under it.
 export const dataTable = (label, cols, rows) => h('details', { class: 'data' },
-  h('summary', null, label || 'Show the numbers'), table({ cols, rows }));
+  h('summary', null, label || 'Show as a table'), table({ cols, rows }));
 
 export function csvButton(name, cols, rows) {
   if (window.PWHL_PREVIEW) return null; // the claude.ai preview blocks downloads
@@ -146,7 +173,7 @@ export function choices(label, options, current, pick) {
   const box = h('div', { class: 'btns', role: 'group', 'aria-label': label });
   const draw = (now) => box.replaceChildren(...options.map(([key, text]) => h('button', {
     type: 'button', class: 'btn', 'aria-pressed': String(key === now),
-    onclick: () => { draw(key); pick(key); box.querySelector('[aria-pressed=true]').focus(); }
+    onclick: () => { draw(key); pick(key); box.querySelector('[aria-pressed=true]')?.focus(); }
   }, text)));
   draw(current);
   return box;

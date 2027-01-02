@@ -32,7 +32,8 @@ if (!any(d$events$season == season)) {
 meta_file <- file.path(live, "meta.json")
 fingerprints <- source_fingerprints(d, season)
 old <- if (file.exists(meta_file)) jsonlite::read_json(meta_file)
-if (!force && identical(old$source$all, fingerprints$all) && old$season == season) {
+has_history <- file.exists(file.path(live, season, "odds_history.json"))
+if (!force && has_history && identical(old$source$all, fingerprints$all) && old$season == season) {
   message("No source changes since the last update. Nothing to do.")
   quit(save = "no", status = 0)
 }
@@ -100,6 +101,9 @@ dir.create(staging, recursive = TRUE)
 export_season(d, others, season, staging, extras, elo_season_history(elo, season))
 write_json(update_record(read_record(live, season), extras$upcoming, models$replayed, d$schedule, season),
            staging, season, "record.json")
+write_json(update_odds_history(read_odds_history(live, season), extras$odds, d$schedule, season,
+                               \(day) replay_odds(day, d, results, margins, season, models$game)),
+           staging, season, "odds_history.json")
 
 # Rebuild history on corrections, season rollover or a full rebuild.
 for (s in setdiff(unique(d$events$season), season)) {
@@ -114,11 +118,13 @@ for (s in setdiff(unique(d$events$season), season)) {
     write_json(update_record(read_record(live, s), NULL, models$replayed, d$schedule, s), staging, s, "record.json")
   }
 }
-# Keep what slotwork.R has added. It is refreshed after this script.
+# Keep what slotwork.R has added, which is refreshed after this script, and the
+# odds by date from finished seasons.
 for (s in list.files(staging)) {
-  kept <- file.path(live, s, c("slotwork", "slotwork.json"))
+  kept <- file.path(live, s, c("slotwork", "slotwork.json", if (s != season) "odds_history.json"))
   file.copy(kept[file.exists(kept)], file.path(staging, s), recursive = TRUE)
 }
+for (s in list.files(staging)) if (dir.exists(file.path(staging, s, "slotwork"))) write_goals(staging, s)
 export_meta(d, season, models, checks, staging, fingerprints)
 publish(staging, live)
 

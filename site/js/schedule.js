@@ -25,6 +25,13 @@ export function remainingSOS(teamsRows, games) {
   return out;
 }
 
+// Where a team's remaining schedule ranks, hardest first.
+export function scheduleRank(sos, id) {
+  const known = [...sos].filter(([, x]) => x.elo !== null);
+  const mine = sos.get(id)?.elo;
+  return mine == null ? null : { rank: 1 + known.filter(([, x]) => x.elo > mine).length, of: known.length };
+}
+
 // Clinch, elimination and playoff magic numbers, with 3 points for a win.
 // These are safe bounds. A tie on points does not count as clinched, and games
 // between rivals are not worked through, so a team can be in or out a little
@@ -71,7 +78,7 @@ export function playoffStatus(teamsRows, games, sosMap) {
         out.set(me.id, { state: 'eliminated', label: 'Eliminated', magic: null, max: me.max });
       } else {
         const magic = fourthOtherMax + 1 - me.pts;
-        out.set(me.id, { state: 'alive', label: `Magic # ${magic}`, magic, near: magic <= NEAR, max: me.max });
+        out.set(me.id, { state: 'alive', label: `Magic number ${magic}`, magic, near: magic <= NEAR, max: me.max });
       }
     }
   }

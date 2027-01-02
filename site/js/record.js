@@ -28,21 +28,21 @@ const BANDS = [[0.5, 0.55, '50% to 55%'], [0.55, 0.6, '55% to 60%'], [0.6, 0.65,
 
 export function recordCard(record, games, { analyst, model }) {
   const rows = grade(record, games).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
-  if (!rows.length) return card('How the win odds have done', h('p', { class: 'soft' }, 'Odds are saved before every game and graded here once it is played.'));
+  if (!rows.length) return card('Prediction record', h('p', { class: 'soft' }, 'No predicted games have been played yet.'));
   const all = score(rows), live = rows.filter((r) => r.saved).length;
   const where = live === rows.length ? 'All of these odds were published before the game.'
-    : live ? `${live} of these odds were published before the game. The rest come from before the site began saving its odds, so they were worked out later, using nothing but earlier games.`
-      : 'These games come from before the site began saving its odds, so the odds were worked out later, using nothing but earlier games.';
+    : live ? `Odds for ${live} of them were published before the game. The rest were worked out later, from earlier games only.`
+      : 'The site was not saving its odds yet, so these were worked out later, from earlier games only.';
   const bands = BANDS.map(([low, high, label]) => ({ label, rows: rows.filter((r) => r.chance >= low && r.chance < high) })).filter((b) => b.rows.length)
     .map((b) => ({ label: b.label, n: b.rows.length, ...score(b.rows) }));
-  return card('How the win odds have done',
-    h('p', { class: 'prose' }, `The favorite has won ${all.right} of ${all.games} games (${fmt.pct(all.right / all.games)}). If the odds are fair, it should win about ${fmt.pct(all.expected)}. ${where}`),
+  return card('Prediction record',
+    h('p', { class: 'prose' }, `Favorites have won ${all.right} of ${all.games} games (${fmt.pct(all.right / all.games)}). The odds expected ${fmt.pct(all.expected)}. ${where}`),
     analyst ? stats([['Model', model], ['Log loss', all.logLoss.toFixed(3)], ['Brier', all.brier.toFixed(3)], ['Log loss, coin flip', Math.log(2).toFixed(3)]]) : null,
     table({ label: 'Favorites by chance', rows: bands, cols: [
-      { key: 'label', label: 'Chance given', name: true }, { key: 'n', label: 'Games' },
-      { key: 'right', label: 'Favorite won', cell: (b) => `${b.right} (${fmt.pct(b.right / b.games)})` },
-      { key: 'expected', label: 'Expected', cell: (b) => `${fmt.d1(b.expected * b.games)} (${fmt.pct(b.expected)})` }] }),
-    dataTable('Show every game', [
+      { key: 'label', label: 'Odds', long: 'Odds given to the favorite', name: true, nowrap: true }, { key: 'n', label: 'Games' },
+      { key: 'right', label: 'Won', long: 'Games the favorite won', cell: (b) => `${b.right} (${fmt.pct(b.right / b.games)})` },
+      { key: 'expected', label: 'Expected', long: 'Wins expected from the odds', fmt: fmt.pct }] }),
+    dataTable('Every game', [
       { key: 'date', label: 'Date', name: true, nowrap: true, cell: (r) => h('a', { href: '#game-' + r.id }, day(r.date)) },
       { key: 'game', label: 'Game', left: true, cell: (r) => `${team(r.away).city} ${r.away_score}, ${team(r.home).city} ${r.home_score}` },
       { key: 'favorite', label: 'Favorite', left: true, cell: (r) => team(r.favorite).city },
@@ -56,5 +56,5 @@ export function pregame(record, g) {
   const r = record.find((x) => x.id === g.id);
   if (r?.home_win == null) return null;
   const home = Math.round(r.home_win * 100);
-  return h('p', { class: 'soft' }, `Win odds before the game: ${team(g.away).city} ${100 - home}%, ${team(g.home).city} ${home}%.${r.saved ? '' : ' Worked out later, from earlier games only.'}`);
+  return h('p', { class: 'soft' }, `Pregame win odds: ${team(g.away).city} ${100 - home}%, ${team(g.home).city} ${home}%${r.saved ? '' : ' (worked out later, from earlier games only)'}`);
 }

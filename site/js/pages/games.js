@@ -1,5 +1,5 @@
-// Game replay: the list of games, and a play-by-play replay of each one.
-import { h, s, fmt, card, select, choices, day, showTip, hideTip, table, plural, gameClock } from '../ui.js';
+// Games: the list, and a page for each one with a replay, box score and lines.
+import { h, s, fmt, card, select, choices, day, showTip, hideTip, table, plural, gameClock, startText } from '../ui.js';
 import { app, inSeason, team, to, seasonLabel } from '../data.js';
 import { teamList, badge, distinctColors } from '../theme.js';
 import { chart, niceTicks, shotName } from '../charts.js';
@@ -19,7 +19,7 @@ export function gameCard(g) {
   }
   const p = g.home_win;
   const [ca, cb] = distinctColors([a, b]);
-  return h('div', { class: 'game' }, h('span', { class: 'soft small' }, `${day(g.date)}, ${/pm|am/.test(g.status) ? g.status : 'time to be set'}`), side(a), side(b), app.tv?.get(g.id) ? h('span', { class: 'soft small' }, `On ${app.tv.get(g.id)}`) : null,
+  return h('div', { class: 'game' }, h('span', { class: 'soft small' }, startText(g)), side(a), side(b), app.tv?.get(g.id) ? h('span', { class: 'soft small' }, `On ${app.tv.get(g.id)}`) : null,
     p === undefined || p === null ? null : [h('div', { class: 'odds', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * (1 - p)}%;background:${ca}` }), h('i', { style: `width:${100 * p}%;background:${cb}` })),
       h('span', { class: 'small' }, `${a.city} ${fmt.pct(1 - p)}, ${b.city} ${Math.round(100 - Math.round((1 - p) * 100))}%`)]);
 }
@@ -38,8 +38,8 @@ export async function render() {
   };
   draw();
   const reset = (k) => (v) => { now[k] = v; limit = 24; draw(); };
-  return { title: 'Game replay', view: [
-    h('div', { class: 'titles' }, h('h1', null, 'Game replay')),
+  return { title: 'Games', view: [
+    h('div', { class: 'titles' }, h('h1', null, 'Games')),
     h('div', { class: 'controls' }, select('Team', [['', 'All teams'], ...teamList().filter((t) => used.has(t.id)).map((t) => [t.id, t.name])], '', reset('team')),
       games.some((g) => g.type === 'playoffs') ? select('Type', [['', 'All games'], ['regular', 'Regular season'], ['playoffs', 'Playoffs']], '', reset('type')) : null), count, box, more] };
 }
@@ -242,7 +242,7 @@ export async function renderOne({ ids: [id] }) {
 
   // Keyboard shortcuts: Space (play/pause), Left/Right (prev/next goal, Shift for +/- 60s).
   const onKey = (e) => {
-    if (document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (tab !== 'replay' || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.code === 'Space' && tag !== 'BUTTON' && tag !== 'A') { e.preventDefault(); if (state.playing) pause(); else go(); }
@@ -287,7 +287,7 @@ export async function renderOne({ ids: [id] }) {
       { key: 'hits', label: 'Hits' }, { key: 'blocks', label: 'Blk', long: 'Blocked shots' }, { key: 'pim', label: 'PIM', long: 'Penalty minutes' }
     ];
     boxWrap.replaceChildren(
-      table({ rows: summary, cols: teamCols, caption: 'Team & goaltending summary' }),
+      table({ rows: summary, cols: teamCols, caption: 'Team totals' }),
       sideRows.length ? table({ rows: sideRows, cols: skaterCols, sort: 'points', caption: 'Players', memory: boxSort }) : h('p', { class: 'soft' }, 'No player events yet.')
     );
     boxWrap.querySelectorAll('.scroll').forEach((x, i) => { x.scrollLeft = across[i] || 0; });
@@ -296,8 +296,8 @@ export async function renderOne({ ids: [id] }) {
 
   let shownCount = -1, expired = 0;
   const expiredCount = () => state.recent ? until(state.t - 300).length : 0;
-  const finalNote = 'Full-game totals from play-by-play events.' + (g.status === 'Final SO'
-    ? ' The final score includes one shootout goal for the winner. The box score excludes it.' : '');
+  const finalNote = 'Full game.' + (g.status === 'Final SO'
+    ? ' The final score includes one shootout goal for the winner. The box score does not.' : '');
   function seek(t) {
     state.t = Math.max(0, Math.min(end, t));
     slider.value = state.t;
@@ -307,10 +307,10 @@ export async function renderOne({ ids: [id] }) {
     // A shootout winner gets one extra goal that is not a play on the rink.
     score.textContent = over ? `${g.away_score}–${g.home_score}` : `${total(list, g.away, 'goal')}–${total(list, g.home, 'goal')}`;
     when.textContent = over ? how(g) : `${p} ${c}`;
-    const line = (side) => `${plural(total(list, side, 'shots'), 'shot')}, ${fmt.d1(xgSum(list, side))} xG`;
+    const line = (side) => `${plural(total(list, side, 'shots'), 'shot')}, ${fmt.d1(xgSum(list, side))} ${app.analyst ? 'xG' : 'expected goals'}`;
     leftNote.textContent = line(g.away); rightNote.textContent = line(g.home);
     moveLine();
-    boxNote.textContent = over ? finalNote : `Totals through ${p} ${c}.`;
+    boxNote.replaceChildren(...(over ? [finalNote] : [`Up to ${c} left in ${/^OT/.test(p) ? p : `the ${p} period`}. `, h('button', { type: 'button', class: 'linkish', onclick: () => { pause(); seek(end); } }, 'Show the full game')]));
     const changed = list.length !== shownCount;
     const out = expiredCount();
     if (changed || out !== expired) drawRink();
@@ -339,27 +339,38 @@ export async function renderOne({ ids: [id] }) {
     periods.map(([t, label]) => h('button', { type: 'button', class: 'btn', onclick: () => { pause(); seek(t); } }, label)),
     h('button', { type: 'button', class: 'btn', onclick: () => { pause(); seek(end); } }, 'End'));
 
-  return {
-    title: `${away.city} at ${home.city}`,
-    cleanup: () => { pause(); removeEventListener('keydown', onKey); },
-    view: [h('div', { class: 'titles' }, h('p', { class: 'soft' }, `${day(g.date, true)}. ${(g.venue || '').replace(' | ', ', ')}${g.type === 'playoffs' ? '. Playoffs' : ''}`), h('h1', null, `${away.city} at ${home.city}`), pregame(record, g), h('div', { class: 'btns' }, watchLink(extra), shareButton(`${away.city} at ${home.city}`, 'game', id))), board,
+  // One part of the page at a time.
+  let tab = 'replay';
+  const parts = {
+    replay: h('div', { class: 'stack' },
       h('section', { class: 'card' },
         h('div', { class: 'head' },
           h('div', { class: 'btns' }, play, h('button', { type: 'button', class: 'btn', onclick: () => jump(-1) }, 'Previous goal'), h('button', { type: 'button', class: 'btn', onclick: () => jump(1) }, 'Next goal')),
           periodBtns),
         slider, rinkBox,
-        h('ul', { class: 'key' }, h('li', null, h('span', { class: 'dot', style: `background:${cAway}` }), `${away.city} shoots left`), h('li', null, h('span', { class: 'dot', style: `background:${cHome}` }), `${home.city} shoots right`), h('li', null, 'Ringed dots are goals. Bigger means a better chance.')),
+        h('ul', { class: 'key' }, h('li', null, h('span', { class: 'dot', style: `background:${cAway}` }), `${away.city} shoots left`), h('li', null, h('span', { class: 'dot', style: `background:${cHome}` }), `${home.city} shoots right`), h('li', null, 'Ringed dots are goals. Bigger dots are better chances.')),
         toggles,
         h('div', { class: 'controls' },
-          select('Event team (or player roster)', [['', 'Both teams'], [g.away, away.name], [g.home, home.name]], '', (v) => { state.team = v; fillPlayers(); redraw(); }),
+          select('Team', [['', 'Both teams'], [g.away, away.name], [g.home, home.name]], '', (v) => { state.team = v; fillPlayers(); redraw(); }),
           h('label', { class: 'field' }, 'Player', playerSel),
-          select('Speed', [[30, 'Half a minute per second'], [60, 'One minute per second'], [180, 'Three minutes per second']], 60, (v) => { state.speed = +v; }),
-          select('Keep on the rink', [['all', 'Everything so far'], ['recent', 'Last five minutes']], 'all', (v) => { state.recent = v === 'recent'; redraw(); })),
-        h('p', { class: 'soft small' }, 'Team filters by the team credited with the event. Selecting a player shows every event involving her, on either side. Shortcuts: Space to play or pause, \u2190/\u2192 for goals, Shift+\u2190/\u2192 to scrub 1 minute.')),
-      h('div', { class: 'grid two' }, card('Who had the better chances?', h('p', { class: 'soft' }, 'Expected goals add up as each team shoots. Dots are goals. Choose a spot to jump there.'), race, h('ul', { class: 'key' }, key(cAway, away.city, true), key(cHome, home.city))),
-        card('What happened', feed)),
-      card('Box score', boxNote, choices('Show team', [[g.away, away.city], [g.home, home.city], [0, 'Both']], g.away, (v) => { state.boxTeam = v; drawBox(); }), boxWrap),
-      extrasCard(extra, g),
+          select('Speed', [[30, '30\u00d7'], [60, '60\u00d7'], [180, '180\u00d7']], 60, (v) => { state.speed = +v; }),
+          select('Show events from', [['all', 'The whole game'], ['recent', 'The last five minutes']], 'all', (v) => { state.recent = v === 'recent'; redraw(); })),
+        h('p', { class: 'soft small phone-hide' }, 'Keyboard: Space plays and pauses. \u2190 and \u2192 go to the previous and next goal. Hold Shift to move one minute.')),
+      h('div', { class: 'grid two' },
+        card('Expected goals by game time', h('p', { class: 'soft' }, 'Dots are goals. Select a spot to go to that time.'), race, h('ul', { class: 'key' }, key(cAway, away.city, true), key(cHome, home.city))),
+        card('Play-by-play', feed))),
+    box: card('Box score', boxNote, choices('Show team', [[g.away, away.city], [g.home, home.city], [0, 'Both']], g.away, (v) => { state.boxTeam = v; drawBox(); }), boxWrap),
+    lines: extrasCard(extra, g)
+  };
+  const showPart = (k) => { tab = k; if (k !== 'replay') pause(); for (const [name, part] of Object.entries(parts)) if (part) part.toggleAttribute('hidden', name !== k); };
+  showPart('replay');
+  const tabs = choices('Parts of this page', [['replay', 'Replay'], ['box', 'Box score'], ...(parts.lines ? [['lines', 'Stars and lines']] : [])], 'replay', showPart);
+  tabs.setAttribute('class', 'btns tabs');
+
+  return {
+    title: `${away.city} at ${home.city}`,
+    cleanup: () => { pause(); removeEventListener('keydown', onKey); },
+    view: [h('div', { class: 'titles' }, h('p', { class: 'soft' }, `${day(g.date, true)}. ${(g.venue || '').replace(' | ', ', ')}${g.type === 'playoffs' ? '. Playoffs' : ''}`), h('h1', null, `${away.city} at ${home.city}`), pregame(record, g), h('div', { class: 'btns' }, watchLink(extra), shareButton(`${away.city} at ${home.city}`, 'game', id))), board, tabs, parts.replay, parts.box, parts.lines,
       h('div', null, h('a', { href: to('games') }, 'All games'))]
   };
 }

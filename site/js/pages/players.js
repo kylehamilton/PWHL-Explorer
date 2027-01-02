@@ -90,13 +90,13 @@ export async function render({ params, season }) {
   return {
     title: 'Players',
     view: [
-      h('div', { class: 'titles' }, h('h1', null, 'Players'), h('p', { class: 'lead' }, `Every skater from ${seasonLabel(app.season)}. Pick a name for her shot map, rankings and projection.`)),
+      h('div', { class: 'titles' }, h('h1', null, 'Players'), h('p', { class: 'lead' }, `Regular-season statistics for every skater in ${seasonLabel(app.season)}.`)),
       fromLink ? h('p', { class: 'soft' }, `Shared rating for ${seasonLabel(season)} using ${model.name} for xG. ${shared ? 'Your saved settings are unchanged.' : 'This link has no recognized xG model, so your current model is in use.'} `,
         h('button', { type: 'button', class: 'linkish', onclick: reset }, 'Reset rating')) : null,
       builder,
       h('section', { class: 'card' },
         h('div', { class: 'controls' },
-          h('label', { class: 'field' }, 'Find a player', h('input', { type: 'search', autocomplete: 'off', oninput: (e) => { now.q = e.target.value.trim(); draw(); } })),
+          h('label', { class: 'field' }, 'Player name', h('input', { type: 'search', autocomplete: 'off', oninput: (e) => { now.q = e.target.value.trim(); draw(); } })),
           select('Team', [['', 'All teams'], ...teamList().filter((t) => inUse.has(t.id)).map((t) => [t.id, t.name])], '', (v) => { now.team = v; draw(); }),
           select('Position', [['', 'All'], ['F', 'Forwards'], ['D', 'Defenders']], '', (v) => { now.group = v; draw(); }),
           select('Ice time', [[0, 'Any'], [60, '60+ minutes'], [120, '120+ minutes'], [300, '300+ minutes']], 0, (v) => { now.min = +v; draw(); }),

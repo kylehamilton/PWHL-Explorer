@@ -89,6 +89,26 @@ stopifnot(identical(back$home_win, one$home_win), identical(back$as_of, one$as_o
 stopifnot(nrow(read_record(dir, 2024L)) == 0)
 message("PASS track record keeps the last odds from before each game")
 
+# Odds by date: past days are worked out once and then left alone. Only the
+# latest game day changes.
+played <- tibble(season = 2027L, game_id = 1:3, date = c("2026-12-05", "2026-12-06", "2026-12-08"), final = c(TRUE, TRUE, FALSE))
+now <- \(p) tibble(team_id = 1:2, playoff_odds = p, points_median = 40, playoff_odds__sim2 = p, place = 1)
+asked <- character()
+replay <- \(day) {
+  asked <<- c(asked, day)
+  odds_rows(now(0.1), day, saved = FALSE)
+}
+one <- update_odds_history(tibble(), now(0.5), played, 2027L, replay)
+stopifnot(asked == c("2026-12-04", "2026-12-05"), one$playoff_odds == rep(c(0.1, 0.1, 0.5), each = 2),
+          one$saved == rep(c(FALSE, FALSE, TRUE), each = 2), !"place" %in% names(one))
+write_json(one, dir, 2027, "odds_history.json")
+asked <- character()
+two <- update_odds_history(read_odds_history(dir, 2027L), now(0.7), played, 2027L, replay)
+three <- update_odds_history(two, now(0.9), mutate(played, final = TRUE), 2027L, replay)
+stopifnot(!length(asked), two$playoff_odds[5:6] == 0.7, three$playoff_odds == rep(c(0.1, 0.1, 0.7, 0.9), each = 2),
+          nrow(read_odds_history(dir, 2024L)) == 0)
+message("PASS odds by date fill missed days and keep saved ones")
+
 # SlotWork numbers teams and players its own way. Only YouTube links are kept.
 photo <- \(id) paste0("https://slotwork.com/api/images/players/", id, ".jpg")
 recap <- list(
@@ -102,6 +122,21 @@ x <- slotwork_game(recap, home_id = 101L, away_id = 102L)
 stopifnot(is.na(x$watch), x$stars$id == 34, x$stars$team == 102, nrow(x$goals) == 1, x$goals$team == 101,
           x$lines$team == 101, x$lines$players[[1]]$id == 7)
 message("PASS SlotWork extras use the league's ids and safe links")
+
+# Goals for the videos page: running score, the winning goal, and every team
+# shooting the same way. A shootout has no winning goal.
+goals <- goal_list(
+  events = tibble(event = c("goal", "goal", "goal", "shot", "goal"), game = c(1L, 1L, 1L, 1L, 2L), t = c(50, 10, 90, 95, 30),
+                  period = 1L, team = c(8L, 9L, 9L, 9L, 9L), player_id = 1L, player = "A", player_two = NA, player_three = NA,
+                  type = "Wrist", strength = "ev", empty_net = FALSE, x = c(-80, 80, 70, 60, 75), y = 5, xg = 0.1, xg__xg2 = 0.2),
+  games = tibble(id = 1:2, date = c("2026-12-05", "2026-12-06"), home = 9L, away = 8L, home_score = c(2L, 2L),
+                 away_score = c(1L, 1L), status = c("Final", "Final SO")),
+  videos = tibble(game = 1L, t = 90, team = 9L, video = "https://youtu.be/u4V9KNU_3k4")
+)
+stopifnot(goals$t == c(10, 50, 90, 30), goals$score_home == c(1, 1, 2, 1), goals$score_away == c(0, 1, 1, 0),
+          goals$winner == c(FALSE, FALSE, TRUE, FALSE), goals$x > 0, goals$y == c(5, -5, 5, 5),
+          which(!is.na(goals$video)) == 3, "xg__xg2" %in% names(goals))
+message("PASS goal list for the videos page")
 
 # The saved models must match the code, or the next update will stop.
 stopifnot(models_match())

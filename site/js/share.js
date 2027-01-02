@@ -6,8 +6,9 @@
 import { app, isCurrent } from './data.js';
 import { h } from './ui.js';
 
+// page can also be a function that returns the address to share.
 export function shareButton(title, page, id) {
-  const url = () => (app.site && isCurrent() ? `${app.site}share/${page}-${id}.html` : location.href);
+  const url = () => (typeof page === 'function' ? page() : app.site && isCurrent() ? `${app.site}share/${page}-${id}.html` : location.href);
   const label = h('span', null, 'Share');
   const said = h('span', { class: 'vh', role: 'status' });
   const button = h('button', { type: 'button', class: 'btn', onclick: async () => {

@@ -2,7 +2,7 @@
 // x = 100, the goal line is at 89, and y is positive on the shooter's left.
 import { h, s, fmt, tip, showTip, hideTip, choices, dataTable, day, gameClock } from './ui.js';
 import { app, team, to } from './data.js';
-import { teamColor } from './theme.js';
+import { teamColor, lineColors } from './theme.js';
 
 const SHOT = { Wrist: 'Wrist shot', Snap: 'Snap shot', Slap: 'Slap shot', Backhand: 'Backhand', Tip: 'Tip-in', Default: 'Shot' };
 export const shotName = (t) => SHOT[t] || 'Shot';
@@ -252,17 +252,21 @@ function spread(ends, gap, top, bottom) {
   return ends;
 }
 // least: the smallest top for the scale, so a quiet line is not blown up.
-export function trend({ series, label, tips, xLabels, tight = false, refLine, refLabel, dots = false, formatTick, least = 1 }) {
+// top: a fixed top. at: where each point sits along the bottom, such as day
+// numbers. A series marked dim is drawn faintly behind the others.
+export function trend({ series, label, tips, xLabels, tight = false, refLine, refLabel, dots = false, formatTick, least = 1, top, at, height = 200 }) {
   const n = Math.max(...series.map((q) => q.v.length));
   const vals = series.flatMap((q) => q.v).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
   const minV = vals.length ? Math.min(...vals) : 0, maxV = vals.length ? Math.max(...vals) : 1;
   const pad = Math.max((maxV - minV) * 0.12, tight ? 0.02 : 0.1);
   let lo = tight ? minV - pad : Math.min(0, minV - pad);
   let hi = tight ? maxV + pad : Math.max(least, maxV * 1.12);
+  if (top !== undefined) { lo = 0; hi = top; }
   if (refLine !== undefined) { lo = Math.min(lo, refLine - pad * 0.5); hi = Math.max(hi, refLine + pad * 0.5); }
-  const room = Math.max(74, 12 + 8 * Math.max(...series.map((q) => q.name.length)));
+  const room = Math.max(44, 14 + 8.5 * Math.max(...series.map((q) => q.name.length)));
+  const spot = at || Array.from({ length: n }, (_, i) => i), first = spot[0], end = Math.max(first + 1, spot[n - 1]);
   return chart((w) => {
-    const hgt = 200, left = formatTick ? 42 : 34, r = w - room, px = scale(0, Math.max(1, n - 1), left, r), py = scale(lo, hi, hgt - 26, 10);
+    const hgt = height, left = formatTick ? 42 : 34, r = w - room, along = scale(first, end, left, r), px = (i) => along(spot[i]), py = scale(lo, hi, hgt - 26, 10);
     const ends = spread(series.map((q) => ({ q, y: py(q.v.at(-1) ?? lo) })).sort((a, b) => a.y - b.y), 16, 10, hgt - 24);
     const ticks = lo < 0 || tight ? rangeTicks(lo, hi, 3) : niceTicks(hi, 3);
     const cross = s('line', { y1: 10, y2: hgt - 26, stroke: 'var(--soft)', visibility: 'hidden' });
@@ -275,20 +279,40 @@ export function trend({ series, label, tips, xLabels, tight = false, refLine, re
         s('line', { x1: left, x2: r, y1: py(refLine), y2: py(refLine), stroke: 'var(--control)', 'stroke-dasharray': '4 4', 'stroke-width': 1.2 })
       ] : null,
       xMarks,
-      series.map((q) => [
-        s('path', { d: q.v.map((v, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1)).join(''), fill: 'none', style: 'stroke:' + q.color, 'stroke-width': 2.5, 'stroke-dasharray': q.dash, 'stroke-linejoin': 'round' }),
+      [...series].sort((a, b) => (b.dim ? 1 : 0) - (a.dim ? 1 : 0)).map((q) => [
+        s('path', { 'stroke-opacity': q.dim ? 0.18 : null, d: q.v.map((v, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1)).join(''), fill: 'none', style: 'stroke:' + q.color, 'stroke-width': 2.5, 'stroke-dasharray': q.dash, 'stroke-linejoin': 'round' }),
         dots || q.v.length === 1 ? q.v.map((v, i) => s('circle', { cx: px(i), cy: py(v), r: 3.5, style: 'fill:' + q.color })) : null
       ]),
       refLine !== undefined && refLabel ? s('text', { class: 'halo', x: r - 2, y: py(refLine) - 4, 'text-anchor': 'end', 'font-size': 12 }, refLabel) : null,
-      ends.map((e) => s('text', { class: 'strong', x: r + 7, y: e.y + 5 }, e.q.name)), cross);
+      ends.map((e) => s('text', { class: 'strong', x: r + 7, y: e.y + 5, 'fill-opacity': e.q.dim ? 0.4 : null }, e.q.name)), cross);
     svg.addEventListener('pointermove', (e) => {
-      const i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - svg.getBoundingClientRect().left - left) / ((r - left) / Math.max(1, n - 1)))));
+      const x = e.clientX - svg.getBoundingClientRect().left;
+      const i = spot.reduce((best, _, k) => (Math.abs(px(k) - x) < Math.abs(px(best) - x) ? k : best), 0);
       cross.setAttribute('x1', px(i)); cross.setAttribute('x2', px(i)); cross.setAttribute('visibility', 'visible');
       showTip(e.clientX, e.clientY, ...tips(i));
     });
     svg.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
     return svg;
   }, label);
+}
+
+// One line per team, in team colors. The buttons under the chart pick out a
+// team and fade the rest. lines: [{ id, v }]. tipTitle: names a point on the line.
+// on: the team picked out at the start.
+export function teamLines(lines, { format, tipTitle, on = null, ...options }) {
+  const colors = lineColors(lines.map((l) => l.id));
+  const box = h('div'), key = h('div', { class: 'btns teams-key', role: 'group', 'aria-label': 'Highlight a team' });
+  const draw = () => {
+    box.replaceChildren(trend({
+      height: 280, formatTick: format, ...options,
+      series: lines.map((l, i) => ({ name: team(l.id).abbr, color: colors[i], v: l.v, dim: on !== null && on !== l.id })),
+      tips: (i) => [tipTitle(i), lines.filter((l) => l.v[i] !== undefined && l.v[i] !== null).sort((a, b) => b.v[i] - a.v[i]).map((l) => `${team(l.id).city}: ${format(l.v[i])}`)]
+    }));
+    key.replaceChildren(...lines.map((l, i) => h('button', { type: 'button', class: 'btn', 'aria-pressed': String(on === l.id), 'data-team': l.id, onclick: () => { on = on === l.id ? null : l.id; draw(); key.querySelector(`[data-team="${l.id}"]`)?.focus(); } },
+      h('span', { class: 'line-mark', style: `background:${colors[i]}` }), team(l.id).city)));
+  };
+  draw();
+  return [box, key];
 }
 
 // ---- Scatter of players, with the nearest one picked up as you move ----

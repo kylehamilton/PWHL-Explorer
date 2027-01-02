@@ -3,6 +3,7 @@ import { h, choices, remember, recall } from './ui.js';
 import { app, forget } from './data.js';
 import { applyLook, teamList } from './theme.js';
 import { MODELS, modelName } from './models.js';
+import { followSelect } from './follow.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -10,6 +11,7 @@ export function recallOptions() {
   app.analyst = recall('analyst') === 'yes';
   app.look = ['light', 'dark'].includes(recall('look')) ? recall('look') : 'auto';
   app.colors = app.teams.has(+recall('colors')) ? +recall('colors') : 0;
+  app.follow = app.teams.has(+recall('follow')) ? +recall('follow') : 0;
   for (const k of Object.keys(app.picks)) if (MODELS[k].options.some((o) => o.ending === recall('model-' + k))) app.picks[k] = recall('model-' + k);
   applyLook();
 }
@@ -46,7 +48,10 @@ export function drawNotice() {
 let leaveMethods = () => {};
 export function drawPanel() {
   const panel = $('options'), focus = panel.contains(document.activeElement) ? document.activeElement.id : null;
+  const mine = followSelect();
+  mine.querySelector('select').id = 'opt-follow';
   panel.replaceChildren(
+    mine, h('p', { class: 'soft small' }, 'Shown first on the League page.'),
     h('label', { class: 'field' }, 'Colors', h('select', { id: 'opt-colors', onchange: (e) => { app.colors = +e.target.value; remember('colors', app.colors); app.refresh(); } },
       h('option', { value: 0, selected: !app.colors }, 'PWHL'), teamList().map((t) => h('option', { value: t.id, selected: t.id === app.colors }, t.name)))),
     h('p', { class: 'soft small' }, 'Player and team pages always use that team\u2019s colors.'),

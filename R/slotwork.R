@@ -58,5 +58,6 @@ update_slotwork <- function(live, season, most = 60) {
     message("  game ", id, ": ", conditionMessage(e))
     FALSE
   }))
+  write_goals(live, season)
   message("SlotWork: ", sum(saved), " of ", nrow(todo), " recaps saved, broadcasters for ", nrow(tv), " games")
 }

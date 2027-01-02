@@ -38,9 +38,9 @@ export function extrasCard(x, g) {
       { key: 'seconds', label: 'Together', long: 'Time on the ice together', cell: (r) => fmt.clock(r.seconds / 60) }] }) : null;
   };
   const lines = [g.away, g.home].filter((side) => x.lines.some((l) => l.team === side));
-  return card('Three stars and lines',
+  return card('Three stars and line combinations',
     x.stars.length ? h('ol', { class: 'stars' }, x.stars.map((p) => h('li', null, h('span', { class: 'who' }, badge(team(p.team)), h('span', null, who(p))), h('span', { class: 'soft' }, p.line)))) : null,
     lines.length ? h('div', { class: 'grid two' }, lines.map((side) => h('div', { class: 'stack', style: 'gap:10px' }, h('h3', null, team(side).city), group(side, 'F', 'Forward lines'), group(side, 'D', 'Defense pairs')))) : null,
-    app.analyst && x.xg ? h('p', { class: 'soft small' }, `A second opinion on expected goals: SlotWork\u2019s own model gives ${team(g.away).city} ${fmt.d1(x.xg.away)} and ${team(g.home).city} ${fmt.d1(x.xg.home)}.`) : null,
+    app.analyst && x.xg ? h('p', { class: 'soft small' }, `Expected goals in SlotWork\u2019s model: ${team(g.away).city} ${fmt.d1(x.xg.away)} and ${team(g.home).city} ${fmt.d1(x.xg.home)}.`) : null,
     h('p', { class: 'soft small' }, 'Stars, lines and video links from ', out(safe(x.url) || HOME, {}, 'SlotWork'), '.'));
 }
