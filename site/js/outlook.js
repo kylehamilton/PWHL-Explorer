@@ -18,15 +18,15 @@ export function bigGames(outlook, games, n = 5) {
 export function stakesCard(outlook, games, n = 5, full = false) {
   const rows = bigGames(outlook, games, n);
   if (!rows.length || rows[0].stakes < 0.01) return null;
-  const about = `Of the next ${outlook.stakes.length} games, these move the playoff race most. The swing is a team\u2019s playoff odds with a win, less its odds with a loss, averaged over both teams.`;
-  return card('Games that matter most', h('p', { class: 'soft small' }, about), full
-    ? table({ rows, sort: 'stakes', caption: 'Playoff odds with a win and with a loss', cols: [
+  const about = `Highest playoff-leverage matchups among the next ${outlook.stakes.length} games. Leverage is the mean absolute playoff probability shift (win minus loss, in percentage points) across both teams.`;
+  return card('Highest playoff-leverage games', h('p', { class: 'soft small' }, about), full
+    ? table({ rows, sort: 'stakes', caption: 'Conditional playoff probability (win vs. loss)', cols: [
       { key: 'game', label: 'Game', name: true, cell: (r) => h('a', { href: to('game', r.id) }, matchup(r.g)) },
       { key: 'when', label: 'When', left: true, fixed: true, get: (r) => startText(r.g) },
-      { key: 'stakes', label: 'Swing', long: 'Average swing in playoff odds, in percentage points', fmt: pts },
-      { key: 'away', label: 'Visitor, win or lose', fixed: true, get: (r) => `${fmt.pct(r.away_if_win)} or ${fmt.pct(r.away_if_lose)}` },
-      { key: 'home', label: 'Home, win or lose', fixed: true, get: (r) => `${fmt.pct(r.home_if_win)} or ${fmt.pct(r.home_if_lose)}` }] })
-    : h('ul', { class: 'leaders' }, rows.map((r) => h('li', null, h('a', { href: to('game', r.id) }, matchup(r.g)), h('b', { class: 'num' }, `${pts(r.stakes)}-point swing`), h('span', { class: 'soft small' }, startText(r.g))))));
+      { key: 'stakes', label: 'Leverage', long: 'Mean playoff probability differential (win vs. loss) in percentage points', fmt: pts },
+      { key: 'away', label: 'Away (W / L)', fixed: true, get: (r) => `${fmt.pct(r.away_if_win)} / ${fmt.pct(r.away_if_lose)}` },
+      { key: 'home', label: 'Home (W / L)', fixed: true, get: (r) => `${fmt.pct(r.home_if_win)} / ${fmt.pct(r.home_if_lose)}` }] })
+    : h('ul', { class: 'leaders' }, rows.map((r) => h('li', null, h('a', { href: to('game', r.id) }, matchup(r.g)), h('b', { class: 'num' }, `${pts(r.stakes)} pp leverage`), h('span', { class: 'soft small' }, startText(r.g))))));
 }
 
 // The chance of each place in the standings, one row per team. Uses a dedicated

@@ -41,7 +41,7 @@ export async function render({ ids }) {
     row('Minutes per game', (p) => p.minutes / p.gp, fmt.d1),
     ...(app.analyst ? [row('Expected goals', (p) => p.xg, fmt.d1), row('Goals above xG', (p) => p.goals_above_xg, (v) => evaluation(fmt.sign(v))), ...Object.entries(RANKED).map(([k, m]) => row(m.label, (p) => p[k], m.fmt, k !== 'penalty_minutes_60'))] : [row('Points per game', (p) => p.points / p.gp, fmt.d2)]),
     ...(isCurrent() ? [row('Projected final points', (p) => (p.projection ? p.projection.points.now + p.projection.points.mid : null)),
-      row('80% range', (p) => (p.projection ? `${p.projection.points.now + p.projection.points.low} to ${p.projection.points.now + p.projection.points.high}` : null), (v) => v ?? '–', null)] : [])
+      row('80% PI', (p) => (p.projection ? `${p.projection.points.now + p.projection.points.low} to ${p.projection.points.now + p.projection.points.high}` : null), (v) => v ?? '–', null)] : [])
   ];
 
   // Nudge marks apart when two players sit on nearly the same spot.
@@ -55,9 +55,9 @@ export async function render({ ids }) {
         h('h2', { class: 'who' }, portrait(p, team(p.team), true), p.name),
         h('p', { class: 'who soft' }, mark(i, 14), `${team(p.team).name}, ${posName(p.pos).toLowerCase()}`),
         miniMap(files[i].shots, colors[i], `${p.name}: ${files[i].shots.length} shots and ${files[i].shots.filter((x) => x.goal).length} goals.`),
-        h('p', { class: 'small soft' }, 'Filled dots are goals. Bigger dots are better chances.'), h('a', { href: to('player', p.id) }, 'Player page')))),
+        h('p', { class: 'small soft' }, 'Filled dots denote goals. Dot size scales with expected goals (xG).'), h('a', { href: to('player', p.id) }, 'Player page')))),
       h('div', { class: 'grid two' },
-        card('Percentiles', h('p', { class: 'soft' }, mixed ? 'Percentile rank at her own position, so forwards and defenders are not on the same scale.' : `Percentile rank among ${groupName(who[0].group)}. Farther right is better.`),
+        card('Percentiles', h('p', { class: 'soft' }, mixed ? 'Positional percentile rank (forwards and defenders are ranked separately).' : `Positional percentile rank among ${groupName(who[0].group)} (higher is further right).`),
           h('ul', { class: 'key' }, who.map((p, i) => h('li', null, mark(i), p.name + (p.pct ? '' : ' (not enough minutes)')))),
           Object.entries(RANKED).map(([k, m]) => h('div', { class: 'meter' }, h('span', { style: 'font-weight:600' }, app.analyst ? m.label : m.fan),
             h('div', { class: 'compare-track', role: 'img', 'aria-label': who.map((p) => `${p.name} ${p.pct?.[k] ?? 'not ranked'}`).join(', ') },

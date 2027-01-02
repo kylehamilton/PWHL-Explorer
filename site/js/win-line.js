@@ -44,12 +44,12 @@ export function winCard(events, g, { end, periods, colorOf, seek, onMove, tell }
     svg.addEventListener('pointerleave', hideTip);
     svg.addEventListener('click', (e) => seek(time(e)));
     return svg;
-  }, `${home.city}\u2019s chance of winning through the game. It started at ${fmt.odds(pts[0].wp)}. The table below lists the change at each goal.`);
+  }, `${home.city}\u2019s in-game win probability. Initialized at ${fmt.odds(pts[0].wp)}. Goal-level shifts are tabulated below.`);
   const swing = (e) => (e.team === g.home ? 1 : -1) * (e.wp - e.before);
   const top = [...goals].sort((a, b) => swing(b) - swing(a))[0];
-  return card('Chance of winning', h('p', { class: 'soft' }, 'After every play. Dots are goals. Select a spot to go to that time.'), line,
-    top && swing(top) >= 0.05 ? h('p', null, h('b', { style: 'font-weight:600' }, 'Biggest goal: '), `${tell(top)}. It raised ${team(top.team).city}\u2019s chance by ${Math.round(100 * swing(top))} points.`) : null,
-    goals.length ? dataTable('Chance at each goal', [{ key: 't', label: 'Time', name: true, nowrap: true, cell: (e) => clock(e.t, e.period) }, { key: 'team', label: 'Goal', left: true, get: (e) => `${team(e.team).city}, ${e.player || 'unknown'}` },
-      { key: 'before', label: `${home.city} before`, fmt: fmt.odds }, { key: 'wp', label: 'After', fmt: fmt.odds }], goals) : null,
-    h('p', { class: 'soft small' }, 'Starts from the odds before the game, then uses only the score and the time left. Penalties are not included, and overtime counts as even.'));
+  return card('Win probability', h('p', { class: 'soft' }, 'Sequential win probability by event. Markers denote goals; click any point to seek replay.'), line,
+    top && swing(top) >= 0.05 ? h('p', null, h('b', { style: 'font-weight:600' }, 'Highest WPA goal: '), `${tell(top)}. Win probability added (WPA): +${Math.round(100 * swing(top))} percentage points for ${team(top.team).city}.`) : null,
+    goals.length ? dataTable('Win probability added by goal', [{ key: 't', label: 'Time', name: true, nowrap: true, cell: (e) => clock(e.t, e.period) }, { key: 'team', label: 'Goal', left: true, get: (e) => `${team(e.team).city}, ${e.player || 'unknown'}` },
+      { key: 'before', label: `${home.city} pre-goal`, fmt: fmt.odds }, { key: 'wp', label: 'Post-goal', fmt: fmt.odds }], goals) : null,
+    h('p', { class: 'soft small' }, 'Initialized from pregame win probability and conditioned on score state and time remaining (penalties excluded; overtime modeled as 50/50).'));
 }

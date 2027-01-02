@@ -55,9 +55,9 @@ export async function render({ ids }) {
       card('This season', h('ul', { class: 'key' }, sides.map((t, i) => h('li', null, h('span', { class: 'dot', style: `background:${colors[i]};border-radius:${i ? '2px' : '50%'}` }), t.name))),
         h('p', { class: 'soft small' }, `Each line runs from the worst team in the league, on the left, to the best. Places are out of ${known.length}.`), ROWS.map(line)),
       h('div', { class: 'stack' },
-        isCurrent() ? card('Season odds', table({ label: 'Season odds', rows: [
-          ['Points so far', (r) => r.points, fmt.n], ['Projected points', (r) => r.points_median, fmt.n], ['80% range', (r) => `${r.points_low} to ${r.points_high}`, (v) => v], ['Make the playoffs', (r) => r.playoff_odds, fmt.odds], [a.conference === 'League' ? 'Finish first' : 'First in conference', (r) => r.first_odds, fmt.odds], ['Win the Walter Cup', (r) => r.title_odds, fmt.odds],
-          ...(app.analyst ? [['Estimated rank', (r) => (r.strength ? `${ordinal(Math.round(r.strength.rank_low))} to ${ordinal(Math.round(r.strength.rank_high))}` : '–'), (v) => v]] : [])
+        isCurrent() ? card('Season projections', table({ label: 'Season projections', rows: [
+          ['Points so far', (r) => r.points, fmt.n], ['Projected points', (r) => r.points_median, fmt.n], ['80% PI', (r) => `${r.points_low} to ${r.points_high}`, (v) => v], ['Make the playoffs', (r) => r.playoff_odds, fmt.odds], [a.conference === 'League' ? 'Finish first' : 'First in conference', (r) => r.first_odds, fmt.odds], ['Win the Walter Cup', (r) => r.title_odds, fmt.odds],
+          ...(app.analyst ? [['80% rank CI', (r) => (r.strength ? `${ordinal(Math.round(r.strength.rank_low))} to ${ordinal(Math.round(r.strength.rank_high))}` : '–'), (v) => v]] : [])
         ].map(([label, get, show]) => ({ label, a: show(get(a)), b: show(get(b)) })), cols: [{ key: 'label', label: '', name: true }, { key: 'a', label: sides[0].city }, { key: 'b', label: sides[1].city }] })) : null,
         card('Games between them', met.length ? h('p', null, `${sides[0].city} has won ${won(a.id)} and ${sides[1].city} has won ${won(b.id)}.`) : h('p', { class: 'soft' }, 'They have not met yet this season.'),
           met.length ? table({ label: 'Games between them', rows: met, cols: [{ key: 'date', label: 'Date', name: true, nowrap: true, cell: (g) => h('a', { href: to('game', g.id) }, day(g.date)) }, { key: 'score', label: 'Result', left: true, get: (g) => `${team(g.away).city} ${g.away_score}, ${team(g.home).city} ${g.home_score}` }] }) : null,

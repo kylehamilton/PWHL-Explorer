@@ -1,5 +1,4 @@
-// Hot and cold: how far results are from expected goals, how much of that luck
-// can explain, and a player's last few games.
+// Sampling variation, year-over-year repeatability, and rolling moving averages.
 import { app, team } from './data.js';
 import { h, fmt, card, choices, dataTable, day } from './ui.js';
 import { trend } from './charts.js';
@@ -22,28 +21,32 @@ export function luck(goals, expected, sd) {
   return { low, high: k, outside: Math.round(goals) < low || Math.round(goals) > k };
 }
 
-// Whether beating expected goals lasts, from checks.carry_over in
-// model_checks.json. R works it out again at each refit.
+// Whether G-xG residuals persist year over year, from checks.carry_over in
+// model_checks.json. R recalculates this on each model refit.
 export function lastsText(check, who) {
-  if (!check || check.r === undefined) return `There are too few ${who} with two seasons to say if this lasts.`;
+  if (!check || check.r === undefined) return `Insufficient sample of ${who} with consecutive seasons to estimate year-over-year correlation.`;
   const clear = check.low > 0;
-  return (clear ? `Doing well at this one season has gone with doing well the next (correlation ${fmt.d2(check.r)}).`
-    : check.r > 0.2 ? `Such gaps may last from year to year, but ${check.pairs} pairs of seasons are too few to be sure (correlation ${fmt.d2(check.r)}).`
-    : `So far this has said little about the next season (correlation ${fmt.d2(check.r)} over ${check.pairs} pairs of seasons).`)
-    + (app.analyst ? ` 95% interval ${fmt.d2(check.low)} to ${fmt.d2(check.high)}, for ${who} with at least ${check.min_shots} shots in each season.` : '');
+  return (clear ? `Year-over-year persistence is statistically positive (Pearson r = ${fmt.d2(check.r)}).`
+    : check.r > 0.2 ? `Year-over-year correlation is positive (r = ${fmt.d2(check.r)}), but the 95% confidence interval spans zero (n = ${check.pairs} season pairs).`
+    : `Year-over-year repeatability is near zero (r = ${fmt.d2(check.r)}, n = ${check.pairs} season pairs).`)
+    + (app.analyst ? ` 95% CI: [${fmt.d2(check.low)}, ${fmt.d2(check.high)}] (${who} with ≥${check.min_shots} shots in consecutive seasons).` : '');
 }
 
 export function luckCard(p, checks) {
   const goals = Math.round(p.xg + p.goals_above_xg), k = luck(goals, p.xg, p.xg_sd);
   if (!k || p.xg < 0.5) return null;
-  const verdict = !k.outside ? 'So luck alone could explain the gap.' : p.goals_above_xg > 0 ? 'Luck alone would rarely put her this far above.' : 'Luck alone would rarely put her this far below.';
-  return card('Scoring against expectation',
-    h('p', null, h('b', { class: 'kpi-inline' }, `${goals}`), ` goal${goals === 1 ? '' : 's'} on shots that usually give ${fmt.d1(p.xg)}.`),
-    h('p', null, `An average shooter would get ${k.low} to ${k.high} from the same shots at least 80% of the time. ${verdict}`),
-    h('p', { class: 'soft small' }, `Empty nets and penalty shots are left out. ${lastsText(checks.carry_over?.skaters, 'skaters')}`));
+  const verdict = !k.outside
+    ? 'The observed total falls within the expected 80% sampling interval.'
+    : p.goals_above_xg > 0
+      ? 'The observed total exceeds the 90th percentile of expected sampling variation.'
+      : 'The observed total falls below the 10th percentile of expected sampling variation.';
+  return card('Expected goals vs. sampling variation',
+    h('p', null, h('b', { class: 'kpi-inline' }, `${goals}`), ` goal${goals === 1 ? '' : 's'} on ${fmt.d1(p.xg)} expected goals (xG).`),
+    h('p', null, `80% binomial sampling interval for a league-average shooter on the same shot profile: ${k.low} to ${k.high} goals. ${verdict}`),
+    h('p', { class: 'soft small' }, `Excludes empty-net and penalty shots. ${lastsText(checks.carry_over?.skaters, 'skaters')}`));
 }
 
-// Average of her last few games, after each game.
+// Trailing moving average after each game.
 export function rolling(games, size, key) {
   return games.map((_, i) => {
     const w = games.slice(Math.max(0, i - size + 1), i + 1);
@@ -57,12 +60,12 @@ export function formCard(games, name) {
     const points = rolling(games, size, 'points'), xg = rolling(games, size, 'xg'), shots = rolling(games, size, 'shots');
     box.replaceChildren(
       trend({ series: [{ name: 'Points', color: 'var(--line)', v: points }, { name: 'xG', color: 'var(--main)', dash: '6 4', v: xg }], least: 1,
-        label: `${name}: points and expected goals a game, averaged over ${size} games.`,
-        tips: (i) => [`${day(games[i].date)}, ${games[i].home ? 'vs' : 'at'} ${team(games[i].opponent).city}`, [`${fmt.d2(points[i])} points a game`, `${fmt.d2(xg[i])} expected goals a game`, `${fmt.d1(shots[i])} shots a game`]] }),
+        label: `${name}: trailing ${size}-game moving average of points and expected goals per game.`,
+        tips: (i) => [`${day(games[i].date)}, ${games[i].home ? 'vs' : 'at'} ${team(games[i].opponent).city}`, [`${fmt.d2(points[i])} points/game`, `${fmt.d2(xg[i])} xG/game`, `${fmt.d1(shots[i])} shots/game`]] }),
       dataTable(null, [{ key: 'date', label: 'Game', name: true, cell: (r) => day(r.date) }, { key: 'points', label: 'Points', fmt: fmt.d2 }, { key: 'xg', label: 'xG', fmt: fmt.d2 }, { key: 'shots', label: 'Shots', fmt: fmt.d1 }],
         games.map((g, i) => ({ date: g.date, points: points[i], xg: xg[i], shots: shots[i] })).reverse()));
   };
   draw(5);
-  return card('Recent form', h('p', { class: 'soft small' }, 'Average for each game and the ones just before it. Short runs swing a lot, for every player.'),
-    games.length > 10 ? choices('Average over', [[5, '5 games'], [10, '10 games']], 5, draw) : null, box);
+  return card('Rolling moving average', h('p', { class: 'soft small' }, 'Trailing multi-game moving average after each game. Small-sample windows exhibit high variance.'),
+    games.length > 10 ? choices('Window', [[5, '5 games'], [10, '10 games']], 5, draw) : null, box);
 }

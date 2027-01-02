@@ -3,15 +3,15 @@ import { h, fmt } from './ui.js';
 import { app, team, to } from './data.js';
 import { badge, portrait } from './theme.js';
 
-// Ranked against players at the same position. `fan` is the plain-language name.
+// Ranked against players at the same position. Use exact rate labels in all views.
 export const RANKED = {
-  goals_60: { label: 'Goals per 60', fan: 'Goals', fmt: fmt.d2 },
-  xg_60: { label: 'xG per 60', fan: 'Expected goals', fmt: fmt.d2 },
-  xg_per_shot: { label: 'xG per shot', fan: 'Shot quality', fmt: fmt.d2 },
-  shots_60: { label: 'Shots per 60', fan: 'Shots', fmt: fmt.d1 },
-  assists_60: { label: 'Assists per 60', fan: 'Assists', fmt: fmt.d2 },
-  blocked_shots_60: { label: 'Blocks per 60', fan: 'Blocked shots', fmt: fmt.d2 },
-  penalty_minutes_60: { label: 'Penalty minutes per 60', fan: 'Fewest penalty minutes', fmt: fmt.d2 }
+  goals_60: { label: 'Goals per 60', fan: 'Goals per 60', fmt: fmt.d2 },
+  xg_60: { label: 'xG per 60', fan: 'xG per 60', fmt: fmt.d2 },
+  xg_per_shot: { label: 'xG per shot', fan: 'xG per shot', fmt: fmt.d2 },
+  shots_60: { label: 'Shots per 60', fan: 'Shots per 60', fmt: fmt.d1 },
+  assists_60: { label: 'Assists per 60', fan: 'Assists per 60', fmt: fmt.d2 },
+  blocked_shots_60: { label: 'Blocks per 60', fan: 'Blocks per 60', fmt: fmt.d2 },
+  penalty_minutes_60: { label: 'PIM per 60 (inverted)', fan: 'PIM per 60 (inverted)', fmt: fmt.d2 }
 };
 export const FAN_RANKS = { F: ['goals_60', 'xg_60', 'assists_60', 'penalty_minutes_60'], D: ['assists_60', 'xg_60', 'blocked_shots_60', 'penalty_minutes_60'] };
 export const groupName = (g) => (g === 'D' ? 'defenders' : 'forwards');
@@ -23,8 +23,8 @@ export const playerLink = (p) => profileLink(p, 'player');
 export const goalieLink = (g) => profileLink(g, 'goalie');
 export const teamLink = (id, full) => h('a', { class: 'who', href: to('team', id) }, badge(team(id)), full ? team(id).name : team(id).city);
 
-// Goals saved above expected: the short name is for analysts.
-export const gsaxLabel = () => (app.analyst ? 'GSAx' : 'Goals saved');
+// Goals saved above expected (GSAx).
+export const gsaxLabel = () => 'GSAx';
 
 // "a 72%" or "an 84%", so the sentence reads properly.
 export const percentLikely = (v) => { const n = Math.min(99, Math.max(1, Math.round(v * 100))); return `${n === 8 || n === 11 || n === 18 || (n >= 80 && n < 90) ? 'an' : 'a'} ${n}%`; };

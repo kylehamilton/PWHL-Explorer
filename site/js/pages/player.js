@@ -1,8 +1,8 @@
 // One player: summary, shot map, rankings, projection, splits and analyst detail.
-import { h, s, fmt, table, card, select, choices, day, csvButton, plural, evaluation } from '../ui.js';
+import { h, s, fmt, table, card, select, choices, day, csvButton, plural, ordinal, evaluation } from '../ui.js';
 import { app, inSeason, load, players, team, to, isCurrent, seasonLabel, withRoster } from '../data.js';
 import { teamList } from '../theme.js';
-import { COLS, RANKED, FAN_RANKS, groupName, playerLink, percentLikely } from '../metrics.js';
+import { COLS, RANKED, FAN_RANKS, groupName, playerLink } from '../metrics.js';
 import { shotExplorer, goalsVsXg, trend } from '../charts.js';
 import { modelChecks } from '../model-checks.js';
 import { picked } from '../models.js';
@@ -18,20 +18,19 @@ function summary(p) {
     const best = (p.group === 'D' ? ['assists_60', 'xg_60', 'shots_60', 'blocked_shots_60', 'goals_60'] : ['goals_60', 'xg_60', 'assists_60', 'shots_60'])
       .filter((k) => p.pct[k] !== undefined).sort((a, b) => p.pct[b] - p.pct[a])[0];
     const words = { goals_60: 'goals', xg_60: 'expected goals', assists_60: 'assists', shots_60: 'shots on goal', blocked_shots_60: 'blocked shots' };
-    if (p.pct[best] >= 60) out.push(`Top ${Math.max(1, 100 - p.pct[best])}% of ${groupName(p.group)} in ${words[best]} per 60 minutes.`);
-    else out.push(`Middle or lower among ${groupName(p.group)} in goals, assists and ${p.group === 'D' ? 'blocked shots' : 'shots'} per 60 minutes.`);
-  } else out.push(`Not ranked: ${Math.round(p.minutes)} of the ${app.meta.min_minutes} minutes needed.`);
-  if (p.goals_above_xg >= 1.5) out.push(`${fmt.d1(p.goals_above_xg)} more goals than expected from her shots.`);
-  else if (p.goals_above_xg <= -1.5) out.push(`${fmt.d1(-p.goals_above_xg)} fewer goals than expected from her shots.`);
+    if (p.pct[best] >= 60) out.push(`${ordinal(p.pct[best])} percentile among ${groupName(p.group)} in ${words[best]} per 60 minutes.`);
+    else out.push(`Below the 60th percentile among ${groupName(p.group)} in goals, assists, and ${p.group === 'D' ? 'blocked shots' : 'shots on goal'} per 60 minutes.`);
+  } else out.push(`Unranked: ${Math.round(p.minutes)} of ${app.meta.min_minutes} qualifying minutes played.`);
+  if (p.goals_above_xg >= 1.5 || p.goals_above_xg <= -1.5) out.push(`${fmt.sign(p.goals_above_xg)} goals above expected (G\u2212xG).`);
   return out.join(' ');
 }
 
 function ranks(p) {
-  if (!p.pct) return card(`Rank among ${groupName(p.group)}`, h('p', { class: 'soft' }, `Needs ${app.meta.min_minutes} minutes played. She has ${Math.round(p.minutes)}.`));
+  if (!p.pct) return card(`Positional percentiles (${groupName(p.group)})`, h('p', { class: 'soft' }, `Requires ${app.meta.min_minutes} qualifying minutes (${Math.round(p.minutes)} played).`));
   const keys = (app.analyst ? Object.keys(RANKED) : FAN_RANKS[p.group]).filter((k) => p.pct[k] !== undefined);
-  return card(`Rank among ${groupName(p.group)}`, app.analyst ? null : h('p', { class: 'soft small' }, 'Per 60 minutes of ice time.'), keys.map((k) => h('div', { class: 'meter' },
+  return card(`Positional percentiles (${groupName(p.group)})`, app.analyst ? null : h('p', { class: 'soft small' }, 'Per-60 rates ranked by position.'), keys.map((k) => h('div', { class: 'meter' },
     h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, app.analyst ? RANKED[k].label : RANKED[k].fan),
-      h('span', null, app.analyst ? `${RANKED[k].fmt(p[k])}, percentile ${p.pct[k]}` : `Better than ${Math.min(99, p.pct[k])}%`)),
+      h('span', null, app.analyst ? `${RANKED[k].fmt(p[k])} · ${ordinal(p.pct[k])} pct.` : `${ordinal(p.pct[k])} percentile`)),
     h('div', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, p.pct[k])}%` })))));
 }
 
@@ -41,30 +40,30 @@ function projection(p) {
   const max = Math.max(q.high, q.pace, 6) * 1.12, at = (v) => 8 + (304 * v) / max;
   const label = (v, y, t, anchor) => s('text', { x: at(v), y, 'text-anchor': anchor || 'middle', fill: '#fff', 'font-size': 14 }, t);
   const pace = Math.round(q.pace);
-  const why = Math.abs(pace - q.mid) >= 3 ? `The projection is ${pace > q.mid ? 'below' : 'above'} her current pace because it is pulled toward the average for her position.` : null;
+  const why = Math.abs(pace - q.mid) >= 3 ? `Median projection regresses ${pace > q.mid ? 'downward' : 'upward'} toward the positional prior relative to current scoring pace (empirical-Bayes shrinkage).` : null;
   return h('section', { class: 'card team' }, h('h2', null, 'Projected points, rest of season'),
-    h('p', { style: 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap' }, h('span', { class: 'kpi-hero' }, q.mid), h('span', { class: 'kpi-sub' }, `points in the ${plural(q.left, 'game')} left`)),
-    s('svg', { viewBox: '0 0 320 64', role: 'img', 'aria-label': `Projected points: ${q.mid}, with a likely range of ${q.low} to ${q.high}. Her current pace would give ${pace}.`, style: 'width:100%;max-width:460px;display:block' },
+    h('p', { style: 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap' }, h('span', { class: 'kpi-hero' }, q.mid), h('span', { class: 'kpi-sub' }, `median points in ${plural(q.left, 'game')} remaining`)),
+    s('svg', { viewBox: '0 0 320 64', role: 'img', 'aria-label': `Projected points: median ${q.mid}, 80% prediction interval ${q.low} to ${q.high}. Linear pace: ${pace}.`, style: 'width:100%;max-width:460px;display:block' },
       s('line', { x1: 8, x2: 312, y1: 34, y2: 34, stroke: '#fff', 'stroke-opacity': 0.65, 'stroke-width': 2 }),
       s('rect', { x: at(q.low), y: 28, width: Math.max(2, at(q.high) - at(q.low)), height: 12, rx: 3, fill: '#fff', 'fill-opacity': 0.6, stroke: '#fff', 'stroke-width': 1.2 }),
       s('rect', { x: at(q.mid) - 2.5, y: 22, width: 5, height: 24, rx: 1, fill: '#fff' }),
       s('line', { x1: at(q.pace), x2: at(q.pace), y1: 18, y2: 46, style: 'stroke:var(--pop)', 'stroke-width': 4 }),
-      label(q.pace, 12, `Current pace: ${pace}`, at(q.pace) > 250 ? 'end' : at(q.pace) < 60 ? 'start' : 'middle'),
+      label(q.pace, 12, `Linear pace: ${pace}`, at(q.pace) > 250 ? 'end' : at(q.pace) < 60 ? 'start' : 'middle'),
       at(q.mid) - at(q.low) > 22 ? label(q.low, 61, q.low) : null, label(q.mid, 61, q.mid), at(q.high) - at(q.mid) > 22 ? label(q.high, 61, q.high) : null),
-    h('p', null, `80% range: ${q.low} to ${q.high} points.${q.next_up ? ` Chance of reaching ${q.next_up.target} this season: ${fmt.odds(q.next_up.chance).toLowerCase()}.` : ''}`), why ? h('p', { class: 'small' }, why) : null);
+    h('p', null, `80% prediction interval: ${q.low} to ${q.high} points.${q.next_up ? ` Probability of reaching ${q.next_up.target} this season: ${fmt.odds(q.next_up.chance).toLowerCase()}.` : ''}`), why ? h('p', { class: 'small' }, why) : null);
 }
 
 const projectionTable = (p) => card('Projected goals, assists and points', table({
-  rows: ['goals', 'assists', 'points'].map((k) => ({ k, ...p.projection[k] })), caption: `For the ${plural(p.projection.points.left, 'game')} left this season`,
+  rows: ['goals', 'assists', 'points'].map((k) => ({ k, ...p.projection[k] })), caption: `For the ${plural(p.projection.points.left, 'game')} remaining this season`,
   cols: [{ key: 'k', label: 'Stat', name: true, cell: (r) => r.k[0].toUpperCase() + r.k.slice(1) }, { key: 'now', label: 'So far' }, { key: 'mid', label: 'Median' },
-    { key: 'most', label: '80% range', get: (r) => `${r.low} to ${r.high}` }, { key: 'half', label: '50% range', get: (r) => `${r.low50} to ${r.high50}` }, { key: 'pace', label: 'At pace', fmt: fmt.n },
-    { key: 'next', label: 'Milestone', long: 'Next season total she could reach, and the chance she does', get: (r) => (r.next_up ? `${r.next_up.target}: ${fmt.odds(r.next_up.chance)}` : '–') }]
-}), h('p', { class: 'soft' }, { pooled: 'Half the simulated finishes come from a gamma-Poisson model of her own scoring rate, and half from a regression on her shots, chances, ice time, role and age.', regression: 'A penalized Poisson regression on her shots, chances, ice time, role and age.', bayes: 'A Bayesian hierarchical model of goals and assists, with position, age, rookie status and team.' }[picked('projection').id] || 'The model pulls small samples toward the average for her position, and counts results from earlier seasons for less.'));
+    { key: 'most', label: '80% PI', long: '80% prediction interval (10th to 90th percentile)', get: (r) => `${r.low} to ${r.high}` }, { key: 'half', label: '50% PI', long: '50% prediction interval (25th to 75th percentile)', get: (r) => `${r.low50} to ${r.high50}` }, { key: 'pace', label: 'Linear pace', fmt: fmt.n },
+    { key: 'next', label: 'Milestone', long: 'Next scoring milestone and simulated attainment probability', get: (r) => (r.next_up ? `${r.next_up.target}: ${fmt.odds(r.next_up.chance)}` : '–') }]
+}), h('p', { class: 'soft' }, { pooled: 'Equal-weight ensemble of simulated draws from the gamma-Poisson rate model and the penalized Poisson regression.', regression: 'Penalized Poisson regression on shot volume, expected goals, ice time, positional role, and age.', bayes: 'Hierarchical Bayesian Poisson model of goals and assists conditioned on position, age, rookie status, and team.' }[picked('projection').id] || 'Gamma-Poisson model applying empirical-Bayes shrinkage toward the positional prior with exponential decay on prior seasons.'));
 
 // How well she finishes, apart from where she shoots from.
-const finishing = (p) => card('Estimated finishing talent', h('p', null, h('b', { class: 'kpi-inline' }, fmt.d1(100 * p.talent.rate) + '%'), ` of the league\u2019s usual shots on goal would go in for her, against ${fmt.d1(100 * p.talent.average)}% for an average shooter.`),
-  h('p', null, `80% credible interval: ${fmt.d1(100 * p.talent.low)}% to ${fmt.d1(100 * p.talent.high)}%. There is ${percentLikely(p.talent.above_average)} chance she finishes better than average.`),
-  h('p', { class: 'soft small' }, `A Bayesian estimate from her ${plural(p.talent.shots, 'shot')} since 2023-24 (${plural(p.talent.goals, 'goal')}), after allowing for shot difficulty and the goalies she faced. ${p.talent.shots < 60 ? 'With so few shots, it is mostly the league average.' : ''}`));
+const finishing = (p) => card('Estimated finishing talent', h('p', null, h('b', { class: 'kpi-inline' }, fmt.d1(100 * p.talent.rate) + '%'), ` expected conversion rate on the league-average shot distribution (league baseline: ${fmt.d1(100 * p.talent.average)}%).`),
+  h('p', null, `80% credible interval: ${fmt.d1(100 * p.talent.low)}% to ${fmt.d1(100 * p.talent.high)}%. Posterior probability of above-average finishing talent: ${fmt.odds(p.talent.above_average)}.`),
+  h('p', { class: 'soft small' }, `Hierarchical Bayesian estimate from ${plural(p.talent.shots, 'shot')} since 2023-24 (${plural(p.talent.goals, 'goal')}), controlling for shot xG and opposing goaltender. ${p.talent.shots < 60 ? 'Small sample size: posterior estimate reflects strong shrinkage toward the league-average prior.' : ''}`));
 
 // Which rates make two players alike, and the one that differs most.
 const RATE = { goals_60: 'goals', xg_60: 'expected goals', shots_60: 'shots', assists_60: 'assists', blocked_shots_60: 'blocked shots', hits_60: 'hits' };
@@ -193,7 +192,7 @@ export async function render({ ids: [id] }) {
             { key: 'season', label: 'Season', name: true, nowrap: true, cell: (r) => h('a', { href: `#player-${id}` + (r.season === app.meta.season ? '' : '-s' + r.season) }, seasonLabel(r.season)) },
             { key: 'team', label: 'Team', left: true, get: (r) => team(r.team).abbr }, COLS.gp, COLS.goals, COLS.assists, COLS.points, ...(app.analyst ? [COLS.xg] : [COLS.shots])]
         })),
-        more.similar.length ? card('Similar players', h('p', { class: 'soft small' }, 'Players at her position with the closest rates. Statistics that usually rise together, such as shots and expected goals, are not counted twice.'),
+        more.similar.length ? card('Similar players', h('p', { class: 'soft small' }, 'Ranked by Mahalanobis distance across six per-60 rate metrics at her position, accounting for inter-metric covariance.'),
           h('ul', { class: 'leaders' }, more.similar.map((x) => { const q = list.byId.get(x.similar_id); return h('li', null, playerLink(q), h('span', null, `${x.match}% match`), h('span', { class: 'soft small', style: 'grid-column:1/-1' }, likeness(x))); })),
           h('a', { href: to('compare', id, more.similar[0].similar_id) }, `Compare ${last(p)} and ${last(list.byId.get(more.similar[0].similar_id))}`)) : null),
       app.analyst ? await modelChecks({ folded: true }) : null

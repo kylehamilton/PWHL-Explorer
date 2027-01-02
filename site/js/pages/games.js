@@ -354,7 +354,7 @@ export async function renderOne({ ids: [id] }) {
           h('div', { class: 'btns' }, play, h('button', { type: 'button', class: 'btn', onclick: () => jump(-1) }, 'Previous goal'), h('button', { type: 'button', class: 'btn', onclick: () => jump(1) }, 'Next goal')),
           periodBtns),
         slider, rinkBox,
-        h('ul', { class: 'key' }, h('li', null, h('span', { class: 'dot', style: `background:${cAway}` }), `${away.city} shoots left`), h('li', null, h('span', { class: 'dot', style: `background:${cHome}` }), `${home.city} shoots right`), h('li', null, 'Ringed dots are goals. Bigger dots are better chances.')),
+        h('ul', { class: 'key' }, h('li', null, h('span', { class: 'dot', style: `background:${cAway}` }), `${away.city} shoots left`), h('li', null, h('span', { class: 'dot', style: `background:${cHome}` }), `${home.city} shoots right`), h('li', null, 'Ringed dots denote goals. Dot size scales with expected goals (xG).')),
         toggles,
         h('div', { class: 'controls' },
           select('Team', [['', 'Both teams'], [g.away, away.name], [g.home, home.name]], '', (v) => { state.team = v; fillPlayers(); redraw(); }),

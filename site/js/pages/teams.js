@@ -36,29 +36,29 @@ function eloSeasonCard(rows) {
   };
   draw(groups[0]);
   return card('Team rating after each game',
-    h('p', { class: 'soft small' }, 'Elo ratings go up with a win and down with a loss. The dashed line is an average team, at 1500.'),
+    h('p', { class: 'soft small' }, 'Elo ratings update sequentially after each game from observed vs. expected outcome. Dashed reference line marks the league baseline (1500).'),
     groups.length > 1 ? choices('Conference', groups.map((g) => [g, g === 'League' ? 'All teams' : `${g}ern Conference`]), groups[0], draw) : null,
     box);
 }
 
-// Order by estimated strength, with how sure the model is of each place.
+// Order by estimated strength, with posterior credible intervals on rank.
 function powerCard(rows) {
   const list = rows.filter((r) => r.strength?.rank).sort((a, b) => a.strength.rank - b.strength.rank);
   if (!list.length) return null;
   const ends = (r) => [Math.round(r.strength.rank_low), Math.round(r.strength.rank_high)];
   const span = (r) => { const [lo, hi] = ends(r); return lo === hi ? ordinal(lo) : `${ordinal(lo)} to ${ordinal(hi)}`; };
-  // How far the Elo rating has moved over the last five games.
+  // Trailing 5-game Elo change.
   const lately = (r) => { const e = r.elo_history || []; return e.length > 5 ? e.at(-1).elo - e.at(-6).elo : null; };
   const net = (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v);
-  return card('Power rankings', h('p', { class: 'prose' }, 'How good each team looks after allowing for opponents and home ice, which can differ from the standings. The likely rank is the range that should hold the true one 80% of the time. Where ranges overlap, the order is loose.'),
+  return card('Power rankings', h('p', { class: 'prose' }, 'Opponent- and home-ice-adjusted net team strength from the hierarchical Bayesian goal model. 80% rank CI denotes the posterior credible interval for true rank; overlapping intervals indicate uncertain ordering.'),
     table({ label: 'Power rankings', rows: list, sort: 'rank', desc: false, cols: [
       { key: 'rank', label: '#', long: 'Power rank', get: (r) => list.indexOf(r) + 1 },
       { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).city, cell: (r) => teamLink(r.id) },
-      { key: 'span', label: 'Likely rank', fixed: true, get: span },
-      { key: 'net', label: 'Goals a game', long: 'Estimated goal difference a game against an average team', get: (r) => r.strength.net, fmt: net, evaluation: true },
-      { key: 'above', label: 'Above average', long: 'Chance of being better than an average team', wide: true, get: (r) => r.strength.above_average, fmt: fmt.odds },
+      { key: 'span', label: '80% rank CI', long: '80% posterior credible interval for true strength rank', fixed: true, get: span },
+      { key: 'net', label: 'Net goals/GP', long: 'Estimated neutral-ice goal differential per game vs. league-average opponent', get: (r) => r.strength.net, fmt: net, evaluation: true },
+      { key: 'above', label: 'P(> avg)', long: 'Posterior probability of above-average net strength', wide: true, get: (r) => r.strength.above_average, fmt: fmt.odds },
       { key: 'lately', label: 'Last five', long: 'Change in Elo rating over the last five games', wide: true, get: lately, fmt: (v) => (v === null ? '–' : fmt.signN(Math.round(v))), evaluation: true }] }),
-    h('p', { class: 'soft small phone-hide' }, 'From a model of every score since 2023-24, refitted weekly. Last five is the change in Elo rating, which moves after every game.'));
+    h('p', { class: 'soft small phone-hide' }, 'Estimated from a hierarchical Bayesian model of all game scores since 2023-24, refitted weekly. Last five shows trailing 5-game Elo rating change.'));
 }
 
 export async function render() {
@@ -68,10 +68,10 @@ export async function render() {
   const strengthPick = () => {
     const box = h('div');
     const draw = (k) => {
-      const list = rows.filter((r) => r.strength).map((r) => ({ name: team(r.id).name, cell: h('a', { class: 'who', href: to('team', r.id) }, badge(team(r.id)), team(r.id).city), mid: r.strength[k], low: r.strength[k + '_low'], high: r.strength[k + '_high'], note: `${Math.round(r.strength.above_average * 100)}% chance of being above average overall` }));
+      const list = rows.filter((r) => r.strength).map((r) => ({ name: team(r.id).name, cell: h('a', { class: 'who', href: to('team', r.id) }, badge(team(r.id)), team(r.id).city), mid: r.strength[k], low: r.strength[k + '_low'], high: r.strength[k + '_high'], note: `Posterior P(above average) = ${Math.round(r.strength.above_average * 100)}%` }));
       list.sort((a, b) => (k === 'against' ? a.mid - b.mid : b.mid - a.mid));
       const ref = k === 'net' ? 0 : list.reduce((a, b) => a + b.mid, 0) / list.length;
-      box.replaceChildren(intervals(list, { format: k === 'net' ? (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v) : fmt.d2, ref, refLabel: 'an average team', label: 'Estimated team strength' }));
+      box.replaceChildren(intervals(list, { format: k === 'net' ? (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v) : fmt.d2, ref, refLabel: 'league average', label: 'Estimated team strength' }));
     };
     draw('net');
     return h('div', { class: 'stack', style: 'gap:14px' }, choices('Strength', [['net', 'Overall'], ['for', 'Attack'], ['against', 'Defense']], 'net', draw), box);
@@ -82,7 +82,7 @@ export async function render() {
       h('h2', { style: `background:${t.dark};box-shadow:inset 0 -5px 0 ${t.pop}` }, t.name), h('p', null, h('b', null, `${r.points} points`), `, ${place(r)}`, h('br'), `${record(r)}, ${r.gf} goals for and ${r.ga} against`)); })),
     isCurrent() ? powerCard(rows) : null,
     h('div', { class: 'btns' }, h('a', { class: 'btn', href: to('matchup') }, 'Compare two teams'), csvButton(`pwhl-teams-${app.season}`, CSV, rows)),
-    app.analyst && rows.some((r) => r.strength) ? card('Estimated team strength', h('p', { class: 'prose' }, 'Goals for minus goals against per game, in regulation on neutral ice against an average team. It comes from a Bayesian model of every score since 2023-24, and expansion teams start at average.'), strengthPick()) : null,
+    app.analyst && rows.some((r) => r.strength) ? card('Estimated team strength', h('p', { class: 'prose' }, 'Expected regulation goal differential per game on neutral ice against a league-average opponent, from the hierarchical Bayesian goal model (all games since 2023-24; expansion teams initialize at the league-average prior).'), strengthPick()) : null,
     eloSeasonCard(rows),
     app.analyst ? card('Team numbers', table({ caption: 'Regular season', sort: 'points', rows, cols: [
       { key: 'team', label: 'Team', name: true, get: (r) => team(r.id).name, cell: (r) => h('a', { class: 'who', href: to('team', r.id) }, badge(team(r.id)), team(r.id).city) }, { key: 'gp', label: 'GP', long: 'Games played' }, { key: 'points', label: 'Pts', long: 'Points' },
@@ -92,7 +92,7 @@ export async function render() {
       ...(isCurrent() ? [
         { key: 'elo', label: 'Elo', long: 'Elo rating, 1500 is average', fmt: fmt.n },
         { key: 'sos', label: 'Opp. rating', long: 'Strength of remaining opponents: their average Elo rating', get: (r) => sos.get(r.id)?.elo, fmt: fmt.n },
-        { key: 'rating', label: 'Goal rating', long: 'Goals better than average per game', fmt: (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v), evaluation: true }
+        { key: 'rating', label: 'Goal rating', long: 'Ridge-regressed net goal rating per game vs. league average', fmt: (v) => (v > 0.004 ? '+' : '') + fmt.d2(Math.abs(v) < 0.005 ? 0 : v), evaluation: true }
       ] : [])] })) : null
   ] };
 }
@@ -142,18 +142,18 @@ export async function renderOne({ ids: [id] }) {
     faceoff_pct: sum('faceoff_attempts') ? sum('faceoff_wins') / sum('faceoff_attempts') : 0.5
   };
   const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+  const opps = (n) => `${n} opportunit${n === 1 ? 'y' : 'ies'}`;
   const special = [
-    ['Power play', r.pp_pct, `${count(r.pp_goals, 'goal')} on ${count(r.pp_chances, 'chance')}`, 'pp_pct'],
-    ['Penalty kill', r.pk_pct, `${r.pk_goals} allowed on ${count(r.pk_chances, 'chance')}`, 'pk_pct'],
+    ['Power play', r.pp_pct, `${count(r.pp_goals, 'goal')} on ${opps(r.pp_chances)}`, 'pp_pct'],
+    ['Penalty kill', r.pk_pct, `${r.pk_goals} allowed on ${opps(r.pk_chances)}`, 'pk_pct'],
     ['Faceoffs', r.faceoff_pct, `${r.faceoff_wins} won of ${r.faceoff_attempts}`, 'faceoff_pct']
   ];
 
   const hist = more.elo_history || [];
   const oddsCard = isCurrent() ? teamOddsByDate(oddsHistory, id) : null;
-  // Fans get the playoff odds here. The rating behind them is for analysts, and
-  // for seasons with no odds by date.
+  // Elo trajectory (shown in Analyst mode or seasons without historical playoff probabilities).
   const eloCard = hist.length >= 2 && (app.analyst || !oddsCard) ? card('Team rating after each game',
-    h('p', { class: 'soft small' }, 'Elo ratings go up with a win and down with a loss. The dashed line is an average team, at 1500.'),
+    h('p', { class: 'soft small' }, 'Elo ratings update sequentially after each game from observed vs. expected outcome. Dashed reference line marks the league baseline (1500).'),
     trend({
       series: [{ name: 'Elo', color: 'var(--line)', v: hist.map((x) => x.elo) }],
       tight: true, refLine: 1500, formatTick: fmt.n,
@@ -183,7 +183,7 @@ export async function renderOne({ ids: [id] }) {
         h('div', { class: 'stack' },
           card('Special teams and faceoffs', special.map(([name, v, note, k]) => h('div', { class: 'meter' }, h('div', { class: 'row' }, h('span', { style: 'font-weight:600' }, name), h('span', null, fmt.pct(v))),
             h('div', { class: 'bar', 'aria-hidden': 'true', style: 'position:relative' }, h('i', { style: `width:${100 * (v ?? 0)}%` }), h('span', { style: `position:absolute;left:${100 * leagueAvg[k]}%;top:-4px;height:18px;width:3px;background:var(--ink);box-shadow:0 0 0 1px var(--card)` })), h('span', { class: 'soft small' }, `${note}. League average ${fmt.pct(leagueAvg[k])}`)))),
-          card('Expected goals by game', h('p', { class: 'soft small' }, 'Five-game average.'),
+          card('Expected goals by game', h('p', { class: 'soft small' }, 'Five-game moving average.'),
             trend({ series: [{ name: 'For', color: 'var(--line)', v: roll.map((d) => d.f) }, { name: 'Against', color: 'var(--main)', dash: '6 4', v: roll.map((d) => d.a) }],
               label: `${t.city}'s expected goals for and against, as a five-game average.`, tips: (i) => [`${day(roll[i].g.date)}, ${roll[i].g.home ? 'vs' : 'at'} ${team(roll[i].g.opponent).city}`, [`${fmt.d1(roll[i].f)} for`, `${fmt.d1(roll[i].a)} against`]] }),
             dataTable(null, [{ key: 'i', label: 'Game', name: true }, { key: 'f', label: 'For', fmt: fmt.d2 }, { key: 'a', label: 'Against', fmt: fmt.d2 }], roll)),

@@ -68,7 +68,7 @@ export function shotExplorer(shots, games, { goalie = false } = {}) {
     if (x.t != null) bits.push(gameClock(x.t, x.period, g?.type).join(' '));
     if (app.analyst) bits.push(STRENGTH[x.strength]);
     if (x.empty_net) bits.push('empty net');
-    else if (!free) bits.push(app.analyst ? `xG ${fmt.d2(x.xg)}` : `scores about ${Math.max(1, Math.round(x.xg * 100))}% of the time`);
+    else if (!free) bits.push(`xG ${fmt.d2(x.xg)} (${Math.max(1, Math.round(x.xg * 100))}% goal probability)`);
     return [`${x.goal ? 'Goal' : 'Saved'}${when ? ', ' + when : ''}`, bits.join(', ')];
   };
   const draw = () => {
@@ -109,7 +109,7 @@ export function shotExplorer(shots, games, { goalie = false } = {}) {
 export const shotKey = () => h('ul', { class: 'key' },
   h('li', null, h('span', { class: 'dot', style: 'background:var(--goal)' }), 'Goal'),
   h('li', null, h('span', { class: 'dot', style: 'background:var(--rink);box-shadow:inset 0 0 0 2px var(--saved-line)' }), 'Saved shot'),
-  h('li', null, 'Bigger dot, better chance'));
+  h('li', null, 'Dot size scales with xG'));
 
 // A plain shot map, for side-by-side comparison.
 export const miniMap = (shots, color, label) => {
@@ -214,7 +214,7 @@ export function teamShotMap(shots, label) {
     cx: X(x.y), cy: Y(x.x), r: 0.85 + Math.min(x.xg ?? 0.12, 0.6) * 4.8,
     style: x.goal ? 'fill:var(--goal);stroke:var(--dot-ring)' : 'fill:var(--rink);stroke:var(--saved-line)',
     'stroke-width': x.goal ? 0.4 : 0.45, 'fill-opacity': x.goal ? 1 : 0.72
-  }), x.goal ? 'Goal' : 'Saved shot', [x.xg === null ? 'Penalty shot' : app.analyst ? `xG ${fmt.d2(x.xg)}` : `Scores about ${Math.max(1, Math.round((x.xg ?? 0) * 100))}% of the time`])));
+  }), x.goal ? 'Goal' : 'Saved shot', [x.xg === null ? 'Penalty shot' : `xG ${fmt.d2(x.xg)} (${Math.max(1, Math.round((x.xg ?? 0) * 100))}% goal probability)`])));
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', label);
   return svg;
@@ -427,12 +427,12 @@ export function scatter(rows, { x, y, xLabel, yLabel, fx, fy, label }) {
   }, label);
 }
 
-// ---- One row of a range chart: likely low, middle and high ----
+// ---- One row of a prediction-interval range chart: lower bound, median, upper bound ----
 export function range(low, mid, high, max, title) {
   const p = (v) => (100 * v) / max + '%';
-  return tip(h('div', { class: 'range', role: 'img', 'aria-label': `${title}: middle projection ${mid}, 80% range ${low} to ${high}` },
+  return tip(h('div', { class: 'range', role: 'img', 'aria-label': `${title}: median projection ${mid}, 80% prediction interval ${low} to ${high}` },
     h('span', { class: 'track2' }), h('span', { class: 'span', style: `left:${p(low)};width:${p(high - low)}` }), h('span', { class: 'mid', style: `left:${p(mid)}` })),
-  title, [`Middle projection ${mid}`, `80% range ${low} to ${high}`]);
+  title, [`Median projection: ${mid}`, `80% prediction interval: ${low} to ${high}`]);
 }
 
 // ---- General plot for the model checks ----
@@ -466,7 +466,7 @@ export function spark(v, name) {
   const step = cats ? 0 : (v.to - v.from) / bars.length;
   const peak = bars.indexOf(top);
   const range = (i) => (v.whole ? fmt.n(v.from + step * i + 0.5) : `${near(v.from + step * i)} to ${near(v.from + step * (i + 1))}`);
-  return s('svg', { class: 'spark', viewBox: '0 0 132 36', role: 'img', 'aria-label': cats ? `${name}: ${v.levels.map((l) => `${l.level} ${fmt.pct(l.share)}`).join(', ')}` : `${name}: most common around ${range(peak)}` },
+  return s('svg', { class: 'spark', viewBox: '0 0 132 36', role: 'img', 'aria-label': cats ? `${name}: ${v.levels.map((l) => `${l.level} ${fmt.pct(l.share)}`).join(', ')}` : `${name}: modal bin ${range(peak)}` },
     s('line', { x1: 0, x2: 132, y1: 35.5, y2: 35.5, stroke: 'var(--control)' }),
     bars.map((b, i) => tip(s('g', null, s('rect', { x: i * w, y: 0, width: w, height: 36, fill: 'transparent' }),
       b ? s('rect', { x: i * w + gap / 2, y: 35 - Math.max(1, 33 * b / top), width: w - gap, height: Math.max(1, 33 * b / top), fill: 'var(--bar)' }) : null),
@@ -482,7 +482,7 @@ export function intervals(rows, { format, ref, refLabel, label }) {
     h('ul', { class: 'intervals', 'aria-label': label }, rows.map((r) => tip(h('li', null, r.cell || r.name,
       h('div', { class: 'range', 'aria-hidden': 'true' }, h('span', { class: 'track2' }), h('span', { class: 'ref', style: `left:${at(ref)}` }),
         h('span', { class: 'span', style: `left:${at(r.low)};width:${width(r.low, r.high)}` }), h('span', { class: 'mid', style: `left:${at(r.mid)}` })),
-      h('b', { class: 'num' }, format(r.mid)), h('span', { class: 'vh' }, `, 80% range ${format(r.low)} to ${format(r.high)}`)),
-    r.name, [`Best estimate ${format(r.mid)}`, `80% range ${format(r.low)} to ${format(r.high)}`, ...(r.note ? [r.note] : [])]))),
-    h('p', { class: 'soft small' }, `The line marks ${refLabel}. Bars are 80% credible intervals.`));
+      h('b', { class: 'num' }, format(r.mid)), h('span', { class: 'vh' }, `, 80% credible interval ${format(r.low)} to ${format(r.high)}`)),
+    r.name, [`Posterior median: ${format(r.mid)}`, `80% credible interval: ${format(r.low)} to ${format(r.high)}`, ...(r.note ? [r.note] : [])]))),
+    h('p', { class: 'soft small' }, `Vertical reference line marks ${refLabel}. Shaded spans represent 80% posterior credible intervals.`));
 }

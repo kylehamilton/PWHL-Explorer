@@ -28,10 +28,10 @@ export function whatIfCard(rows, games, outlook) {
     const shown = next.filter((g) => !mine || g.home === mine || g.away === mine).slice(0, 8);
     list.replaceChildren(...shown.map((g) => h('label', { class: 'field' }, h('span', null, matchup(g), h('span', { class: 'soft small', style: 'display:block;font-weight:400' }, startText(g))),
       h('select', { onchange: (e) => { if (e.target.value) picks.set(g.id, e.target.value); else picks.delete(g.id); draw(); } },
-        [['', 'Play it out'], ['away', `${team(g.away).city} wins`], ['home', `${team(g.home).city} wins`]].map(([v, t]) => h('option', { value: v, selected: (picks.get(g.id) || '') === v }, t))))));
+        [['', 'Simulate (Elo)'], ['away', `${team(g.away).city} wins`], ['home', `${team(g.home).city} wins`]].map(([v, t]) => h('option', { value: v, selected: (picks.get(g.id) || '') === v }, t))))));
   };
   fill(); draw();
-  return card('What if?', h('p', { class: 'prose' }, `Choose who wins coming games. The rest of the season is then played out ${SIMS.toLocaleString('en-US')} times in your browser with the Elo ratings. Changes of a point or two can be chance.`),
+  return card('Scenario simulator', h('p', { class: 'prose' }, `Fix upcoming game outcomes and re-simulate the remaining schedule across ${SIMS.toLocaleString('en-US')} Elo-based Monte Carlo iterations in the browser. Shifts of 1–2 percentage points fall within Monte Carlo simulation error.`),
     h('div', { class: 'controls' }, select('Games of', [['0', 'Every team'], ...teamList().filter((t) => by.has(t.id)).map((t) => [t.id, t.name])], mine, (v) => { mine = +v; fill(); }),
       h('button', { type: 'button', class: 'btn', onclick: () => { picks.clear(); fill(); draw(); } }, 'Clear choices')), list, out);
 }

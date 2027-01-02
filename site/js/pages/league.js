@@ -32,7 +32,7 @@ export const standingsTable = (rows, title, status = null) => table({
     } },
     { key: 'gp', label: 'GP', long: 'Games played' },
     { key: 'points', label: 'Pts', long: 'Points', cell: (r) => h('b', null, r.points) },
-    ...(isCurrent() ? [{ key: 'playoff_odds', label: 'Playoffs', long: 'Chance of making the playoffs',
+    ...(isCurrent() ? [{ key: 'playoff_odds', label: 'Playoffs', long: 'Playoff qualification probability',
       get: (r) => status?.get(r.id)?.state === 'pending' ? null : r.playoff_odds, fmt: fmt.odds }] : []),
     { key: 'rw', label: 'W', long: 'Regulation wins, 3 points' },
     { key: 'otw', label: 'OTW', long: 'Overtime and shootout wins, 2 points', get: (r) => r.otw + r.sow },
@@ -94,11 +94,11 @@ function chances(list) {
         x: (p) => p.xg_60, y: (p) => p.goals_60, fx: fmt.d2, fy: fmt.d2, xLabel: 'Expected goals per 60 minutes', yLabel: 'Goals per 60 minutes',
         label: `Goals against expected goals for ${rows.length} ${groupName(g)}. The numbers are in the table below.`
       }),
-      dataTable(null, [COLS.name, { ...COLS.xg60, label: 'Expected/60' }, { ...COLS.g60, label: 'Goals/60' }, { ...COLS.gax, label: 'Above expected' }], [...rows].sort((a, b) => b.goals_60 - a.goals_60)));
+      dataTable(null, [COLS.name, { ...COLS.xg60, label: 'xG/60' }, { ...COLS.g60, label: 'G/60' }, { ...COLS.gax, label: 'G\u2212xG' }], [...rows].sort((a, b) => b.goals_60 - a.goals_60)));
   };
   draw('F');
   return card('Goals vs. expected goals',
-    h('p', { class: 'soft' }, 'Expected goals are the goals an average shooter would score from the same shots. Dashed lines mark the middle player at the position.'),
+    h('p', { class: 'soft' }, 'Expected goals (xG) estimate league-average scoring from the same shot profile. Dashed reference lines mark the positional median.'),
     choices('Position', [['F', 'Forwards'], ['D', 'Defenders']], 'F', draw), box);
 }
 
@@ -107,7 +107,7 @@ export function goalieLeaders(list, n = 5) {
   const most = Math.max(...list.map((g) => g.minutes));
   return list.filter((g) => g.minutes >= most / 4 && g.saved_above_xg !== null).sort((a, b) => b.saved_above_xg - a.saved_above_xg).slice(0, n);
 }
-const goaliesCard = (list) => (list.length ? card('Leading goalies', h('p', { class: 'soft small' }, 'By goals saved above expected: how many fewer she has allowed than an average goalie facing the same shots.'),
+const goaliesCard = (list) => (list.length ? card('Leading goalies', h('p', { class: 'soft small' }, 'Ranked by Goals Saved Above Expected (GSAx = xGA \u2212 GA against league-average goaltending on the same shot profile).'),
   table({ label: 'Leading goalies', rows: goalieLeaders(list), cols: [
     { key: 'name', label: 'Goalie', name: true, cell: goalieLink },
     { key: 'save_pct', label: 'SV%', long: 'Save percentage', fmt: fmt.sv }, { key: 'saved_above_xg', label: gsaxLabel(), long: 'Goals saved above expected', fmt: fmt.sign, evaluation: true }] }),
@@ -124,9 +124,9 @@ export function movers(history, n = 5) {
 }
 function moversCard(history) {
   const m = movers(history);
-  return m && card('Biggest changes in playoff odds', table({ label: 'Biggest changes in playoff odds', rows: m.rows, cols: [
+  return m && card('Playoff probability shifts', table({ label: 'Playoff probability shifts', rows: m.rows, cols: [
     { key: 'id', label: 'Team', name: true, cell: (r) => teamLink(r.id) }, { key: 'was', label: m.since.start ? 'Preseason' : day(m.since.date), fmt: fmt.odds }, { key: 'now', label: 'Now', fmt: fmt.odds },
-    { key: 'move', label: 'Change', long: 'Change in percentage points', fmt: fmt.signN, evaluation: true }] }), h('a', { href: to('predictions') }, 'Odds for every team'));
+    { key: 'move', label: 'Change', long: 'Change in percentage points', fmt: fmt.signN, evaluation: true }] }), h('a', { href: to('predictions') }, 'All team probabilities'));
 }
 
 // Is a game on the visitor's own calendar day?

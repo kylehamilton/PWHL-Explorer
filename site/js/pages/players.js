@@ -124,7 +124,7 @@ export async function render({ params, season }) {
     rated = e.target.open; syncHash(); draw();
   } },
     h('summary', null, 'Build your own rating'),
-    h('p', { class: 'soft' }, `Set how much each skill counts, from 0 to 5. The rating is the weighted average of a player's percentiles at her position. It needs at least ${app.meta.min_minutes} minutes played.`),
+    h('p', { class: 'soft' }, `Assign metric weights (0 to 5) to compute a weighted mean of positional percentiles. Requires at least ${app.meta.min_minutes} qualifying minutes played.`),
     h('div', { class: 'grid three' }, Object.entries(RANKED).map(([k, m]) => {
       const out = h('span', { class: 'num' }, weights[k]);
       return h('label', { class: 'field' }, h('span', null, m.label, ': ', out),

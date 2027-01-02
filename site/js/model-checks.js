@@ -31,9 +31,9 @@ function xg(c) {
       watch('Independence', `${p0(c.rebound_share)} rebounds`, 'Clustered, so SEs run small.')
     ],
     plots: [
-      ['Calibration', 'Dots should sit on the dashed line.', () => {
+      ['Calibration', 'Points should align with the 45° identity line (y = x).', () => {
         const top = Math.ceil(Math.max(...c.calibration.map((d) => Math.max(d.high, d.predicted))) * 10) / 10, t = [0, top / 2, top].map((v) => [v, p0(v)]);
-        return plot({ x: [0, top], y: [0, top], xt: t, yt: t, xLabel: 'Predicted chance of a goal', lines: [[[0, 0], [top, top]]], label: 'Predicted against actual goal rates for ten groups of shots.',
+        return plot({ x: [0, top], y: [0, top], xt: t, yt: t, xLabel: 'Predicted goal probability (xG)', lines: [[[0, 0], [top, top]]], label: 'Predicted versus observed goal rates across decile bins.',
           dots: c.calibration.map((d) => ({ x: d.predicted, y: d.observed, low: d.low, high: d.high, miss: d.predicted < d.low || d.predicted > d.high })),
           tips: (d) => [`Predicted ${fmt.d1(d.x * 100)}%`, [`Actual ${fmt.d1(d.y * 100)}%`]] });
       }, () => dataTable(null, [{ key: 'predicted', label: 'Predicted', name: true, cell: (r) => fmt.d1(r.predicted * 100) + '%' }, { key: 'observed', label: 'Actual', get: (r) => fmt.d1(r.observed * 100) + '%' }, { key: 'n', label: 'Shots' }], c.calibration)],
@@ -48,7 +48,7 @@ function xg(c) {
       ['Goals above xG by home rink', 'Bars should cross zero.', () => {
         const m = Math.ceil(Math.max(...c.rinks.map((r) => Math.abs(r.per_100) + r.margin)));
         return plot({ x: [0.3, c.rinks.length + 0.7], y: [-m, m], xt: c.rinks.map((r, i) => [i + 1, [...app.teams.values()].find((t) => t.city === r.city)?.abbr || r.city.slice(0, 3)]), yt: [[-m, fmt.signN(-m)], [0, '0'], [m, '+' + m]], xLabel: 'Home team', lines: [[[0.3, 0], [c.rinks.length + 0.7, 0]]],
-          label: `Goals above expected per 100 shots at each home rink. ${c.rinks.length - odd.length} of ${c.rinks.length} ranges include zero.`,
+          label: `Goals above expected per 100 shots at each home rink. ${c.rinks.length - odd.length} of ${c.rinks.length} 95% confidence intervals include zero.`,
           dots: c.rinks.map((r, i) => ({ x: i + 1, y: r.per_100, low: r.per_100 - r.margin, high: r.per_100 + r.margin, miss: !r.crosses_zero })), tips: (d, i) => [c.rinks[i].city, [`${fmt.sign(d.y)} goals per 100 shots`, `${c.rinks[i].n} shots`]] });
       }, () => dataTable(null, [{ key: 'city', label: 'Rink', name: true }, { key: 'per_100', label: 'Per 100 shots', fmt: fmt.sign }, { key: 'margin', label: 'Margin', get: (r) => '±' + fmt.d1(r.margin) }, { key: 'n', label: 'Shots' }], c.rinks)]
     ]
@@ -63,8 +63,8 @@ function projection(c) {
   return {
     intro: `${modelName('projection')}. Backtested on ${s} at 25% and 50% of the schedule.`,
     checks: [
-      judge(early.model < early.current_pace, 'Skill over current pace', `Points MAE ${fmt.d1(early.model)} vs ${fmt.d1(early.current_pace)}`, 'Beats extrapolation.', 'No gain.'),
-      judge(Math.abs(eighty.actual - 0.8) <= 0.05, 'Interval coverage', `80% PI covers ${p0(eighty.actual)}`, 'Near nominal.', eighty.actual < 0.8 ? 'Narrow when ties at the edges are split. The whole-number ranges on the site hold more.' : 'Too wide.'),
+      judge(early.model < early.current_pace, 'Skill over linear pace', `Points MAE ${fmt.d1(early.model)} vs ${fmt.d1(early.current_pace)}`, 'Outperforms linear pace extrapolation.', 'No improvement over linear pace.'),
+      judge(Math.abs(eighty.actual - 0.8) <= 0.05, 'Interval coverage', `80% PI covers ${p0(eighty.actual)}`, 'Near nominal.', eighty.actual < 0.8 ? 'Slightly under-dispersed under randomized boundary tie-breaking; inclusive discrete intervals achieve ≥80% coverage.' : 'Over-dispersed (intervals too wide).'),
       judge(fit >= 4, 'Posterior predictive', `${fit} of 5 counts in 95% PI`, 'Count distribution fits.', 'Counts misfit.'),
       limit('Cold start', picked('projection').id === 'bayes' ? 'Rookies start at the average for first-year players.' : 'Rookies shrink to the position mean.'),
       limit('Availability', 'Role, team and health held fixed.')
@@ -77,10 +77,10 @@ function projection(c) {
           dots: c.per_game.map((d) => ({ x: d.points, y: d.simulated, low: d.low, high: d.high, miss: d.observed < d.low || d.observed > d.high })), tips: (d, i) => [`${i === 4 ? '4 or more' : i} points`, [`Actual ${fmt.d1(c.per_game[i].observed * 100)}%`, `Simulated ${fmt.d1(d.y * 100)}%`]] });
       },
       () => dataTable(null, [{ key: 'points', label: 'Points', name: true, cell: (r) => (r.points === 4 ? '4+' : r.points) }, { key: 'observed', label: 'Actual', get: (r) => fmt.d1(r.observed * 100) + '%' }, { key: 'simulated', label: 'Simulated', get: (r) => fmt.d1(r.simulated * 100) + '%' }], c.per_game)],
-      ['Range coverage', 'Dots should sit on the dashed line. A total right at the edge of a range is counted in or out at random.', () => plot({ x: [0.4, 1], y: [0.4, 1], xt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), yt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), xLabel: 'Promised', lines: [[[0.4, 0.4], [1, 1]]], label: 'Promised against actual coverage of the projection ranges.',
-        dots: c.coverage.map((d) => ({ x: d.promised, y: d.actual, miss: Math.abs(d.actual - d.promised) > 0.05 })), tips: (d) => [`Promised ${p0(d.x)}`, [`Actual ${p0(d.y)}`]] }),
-      () => dataTable(null, [{ key: 'promised', label: 'Promised', name: true, cell: (r) => p0(r.promised) }, { key: 'actual', label: 'Actual', get: (r) => p0(r.actual) }], c.coverage)],
-      ['Projected against actual points', 'Each dot is a player. Closer to the line is better.', () => {
+      ['Prediction interval coverage', 'Points should align with the identity line; boundary ties on discrete integer intervals use randomized tie-breaking.', () => plot({ x: [0.4, 1], y: [0.4, 1], xt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), yt: [0.5, 0.7, 0.9].map((v) => [v, p0(v)]), xLabel: 'Nominal coverage', lines: [[[0.4, 0.4], [1, 1]]], label: 'Nominal versus empirical coverage of prediction intervals.',
+        dots: c.coverage.map((d) => ({ x: d.promised, y: d.actual, miss: Math.abs(d.actual - d.promised) > 0.05 })), tips: (d) => [`Nominal ${p0(d.x)}`, [`Empirical ${p0(d.y)}`]] }),
+      () => dataTable(null, [{ key: 'promised', label: 'Nominal', name: true, cell: (r) => p0(r.promised) }, { key: 'actual', label: 'Empirical', get: (r) => p0(r.actual) }], c.coverage)],
+      ['Projected vs. observed points', 'Each point represents one skater; dashed line denotes perfect agreement (y = x).', () => {
         const ticks = niceTicks(top, 4).map((v) => [v, v]);
         return plot({ x: [0, top], y: [0, top], r: 3.5, xt: ticks, yt: ticks, xLabel: 'Projected points', lines: [[[0, 0], [top, top]]],
           label: `Projected against actual points for ${c.scatter.length} players over the last three quarters of ${s}.`, dots: c.scatter.map((d) => ({ x: d.projected, y: d.actual })), tips: (d) => [`Projected ${d.x}`, [`Actual ${d.y}`]] });
@@ -95,16 +95,16 @@ function game(c, standings) {
   return {
     intro: `Win odds: ${modelName('win')}. Playoff odds: ${modelName('playoffs')}. Tested on ${plural(c.games, 'game')} from ${list([].concat(c.seasons).map(seasonLabel))}, each predicted from earlier games only.`,
     checks: [
-      judge(c.log_loss < c.log_loss_baseline - 0.005, 'Skill over home ice', `Log loss ${c.log_loss.toFixed(3)} vs ${c.log_loss_baseline.toFixed(3)}`, 'Adds signal.', 'Little or none. Treat as a prior.'),
+      judge(c.log_loss < c.log_loss_baseline - 0.005, 'Skill over home-ice baseline', `Log loss ${c.log_loss.toFixed(3)} vs ${c.log_loss_baseline.toFixed(3)}`, 'Improves over baseline log loss.', 'No statistically meaningful gain over baseline prior.'),
       judge(off === 0, 'Calibration', `${c.calibration.length - off} of ${c.calibration.length} bins on target`, `Wide CIs, n = ${c.calibration[0].n} per bin.`, 'Miscalibrated bins.'),
-      judge(inRange >= 0.75, 'Final-points coverage', `80% PI covers ${p0(inRange)}`, 'Near nominal.', 'Too narrow.'),
-      limit('Lineups', 'Starting goalies and injuries are not known ahead of time.')
+      judge(inRange >= 0.75, 'Final-points coverage', `80% PI covers ${p0(inRange)}`, 'Near nominal.', 'Under-dispersed (too narrow).'),
+      limit('Lineups', 'Starting goaltenders and injury status are unobserved pre-game.')
     ],
-    plots: [['Win odds against results', 'Bars should cross the dashed line.', () => {
+    plots: [['Win probability calibration', '95% confidence intervals should intersect the identity line (y = x).', () => {
       const xMin = Math.min(0.35, Math.floor(Math.min(...c.calibration.map((d) => d.predicted)) * 20) / 20 - 0.05);
       const xMax = Math.max(0.7, Math.ceil(Math.max(...c.calibration.map((d) => d.predicted)) * 20) / 20 + 0.05);
       const xTicks = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].filter((v) => v >= xMin && v <= xMax).map((v) => [v, p0(v)]);
-      return plot({ x: [xMin, xMax], y: [0, 1], xt: xTicks, yt: [[0, '0%'], [0.5, '50%'], [1, '100%']], xLabel: 'Home team\u2019s chance to win', lines: [[[xMin, xMin], [xMax, xMax]]], label: 'Predicted against actual home wins for five groups of games.',
+      return plot({ x: [xMin, xMax], y: [0, 1], xt: xTicks, yt: [[0, '0%'], [0.5, '50%'], [1, '100%']], xLabel: 'Predicted home win probability', lines: [[[xMin, xMin], [xMax, xMax]]], label: 'Predicted versus observed home win rates across five probability bins.',
         dots: c.calibration.map((d) => ({ x: d.predicted, y: d.observed, low: d.low, high: d.high, miss: d.predicted < d.low || d.predicted > d.high })), tips: (d) => [`Predicted ${p0(d.x)}`, [`Won ${p0(d.y)}`]] });
     },
     () => dataTable(null, [{ key: 'predicted', label: 'Predicted', name: true, cell: (r) => p0(r.predicted) }, { key: 'observed', label: 'Won', get: (r) => p0(r.observed) }, { key: 'n', label: 'Games' }], c.calibration)]]
@@ -121,14 +121,14 @@ export async function modelChecks({ folded = false } = {}) {
     box.replaceChildren(h('p', { style: 'max-width:62em' }, m.intro),
       table({ wrap: true, caption: 'Assumptions', rows: m.checks, cols: [
         { key: 'name', label: 'Assumption', name: true }, { key: 'status', label: 'Status', left: true, cell: (r) => h('span', { class: 'chip ' + r.status.toLowerCase() }, r.status) },
-        { key: 'result', label: 'Result', left: true }, { key: 'means', label: 'What it means', left: true }] }),
+        { key: 'result', label: 'Result', left: true }, { key: 'means', label: 'Diagnostic note', left: true }] }),
       h('div', { class: 'grid three' }, m.plots.map(([title, note, draw_, numbers]) => h('figure', { class: 'stack', style: 'gap:8px' },
         h('figcaption', null, h('h3', null, title), h('span', { class: 'soft small' }, note)), draw_(), numbers()))),
-      h('p', { class: 'soft small' }, 'Orange marks a point that misses its target. Watch means use the number with care, not that the model failed. Limit marks something the model does not try to cover.'));
+      h('p', { class: 'soft small' }, 'Orange markers fall outside their target confidence band. Watch flags a diagnostic deviation requiring interpretive caution; Limit denotes an unmodeled structural factor.'));
   };
   draw('xg');
-  const inside = [choices('Choose a model', [['xg', 'Expected goals'], ['projection', 'Player projections'], ['game', 'Win and playoff odds']], 'xg', draw), box];
-  const total = `${good} of ${every.length} checks pass. ${every.length - good} need care.`;
+  const inside = [choices('Choose a model', [['xg', 'Expected goals'], ['projection', 'Player projections'], ['game', 'Win and playoff probabilities']], 'xg', draw), box];
+  const total = `${good} of ${every.length} diagnostics pass (${every.length - good} flagged).`;
   return folded
     ? h('details', { class: 'card', id: 'checks' }, h('summary', null, h('h2', { style: 'display:inline' }, 'Model checks'), h('span', { class: 'soft' }, '  ' + total)), ...inside)
     : h('section', { class: 'card', id: 'checks' }, h('h2', null, 'Model checks'), h('p', { class: 'soft' }, total), ...inside);

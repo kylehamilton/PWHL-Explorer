@@ -35,9 +35,9 @@ export function dateLabels(days) {
 
 function source(days) {
   const first = days.find((d) => d.saved);
-  if (first === days[0]) return 'Saved after each game day.';
-  if (!first) return 'Worked out later for each date, from earlier games only.';
-  return `Saved after each game day since ${day(first.date)}. Earlier dates were worked out later, from games played by then.`;
+  if (first === days[0]) return 'Logged daily after each game day.';
+  if (!first) return 'Retrospective sequential estimates computed from games played prior to each date.';
+  return `Logged daily since ${day(first.date)}; earlier dates reflect retrospective sequential simulations from prior games.`;
 }
 const scaleFor = (days, key) => (key === 'playoff_odds' ? 1 : Math.min(1, 1.15 * Math.max(0.1, ...days.flatMap((d) => [...d.odds.values()]))));
 const point = (d) => (d.start ? 'Before the season' : `After the games on ${day(d.date)}`);

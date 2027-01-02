@@ -17,7 +17,7 @@ export const goalKey = (g) => `${g.game}-${g.t}`;
 
 const KINDS = [['', 'All goals'], ['ev', 'Even strength'], ['pp', 'Power play'], ['sh', 'Short-handed'], ['en', 'Empty net'], ['ot', 'Overtime'], ['gwg', 'Game-winning']];
 const TESTS = { ev: (g) => g.strength === 'ev' && !g.empty_net, pp: (g) => g.strength === 'pp', sh: (g) => g.strength === 'sh', en: (g) => g.empty_net, ot: (g) => g.period > 3, gwg: (g) => g.winner };
-const SORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['hard', 'Hardest shots first']];
+const SORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['hard', 'Lowest xG first']];
 const newest = (a, b) => b.date.localeCompare(a.date) || b.game - a.game || b.t - a.t;
 
 export function pickGoals(all, { team: t, player, kind, sort }) {
@@ -82,7 +82,7 @@ export async function render({ params }) {
       h('h2', { class: 'who' }, portrait({ id: g.player_id }, t, true), h('a', { href: to('player', g.player_id) }, g.player)),
       h('p', null, help.length ? `Assists: ${help.join(' and ')}` : 'Unassisted'),
       h('p', null, `${score(g)}. ${day(g.date)}, ${gameClock(g.t, g.period)[1]} left in ${g.period > 3 ? 'overtime' : `the ${gameClock(g.t, g.period)[0]}`}. ${sentence(KIND_WORDS(g))}`),
-      feet === null ? null : h('p', { class: 'soft' }, `${shotName(g.type)} from ${feet} feet.${g.xg === null ? '' : app.analyst ? ` xG ${fmt.d2(g.xg)}.` : ` Shots like this go in about ${Math.max(1, Math.round(g.xg * 100))}% of the time.`}`));
+      feet === null ? null : h('p', { class: 'soft' }, `${shotName(g.type)} from ${feet} feet.${g.xg === null ? '' : ` xG ${fmt.d2(g.xg)} (${Math.max(1, Math.round(g.xg * 100))}% goal probability).`}`));
     const i = list.indexOf(g), step = (d) => h('button', { type: 'button', class: 'btn', disabled: !list[i + d], 'data-step': d, onclick: () => { choose(list[i + d]); links.querySelector(`[data-step="${d}"]:not([disabled])`)?.focus(); } }, d < 0 ? 'Previous' : 'Next');
     links.replaceChildren(...[i < 0 ? null : step(-1), i < 0 ? null : step(1),
       h('a', { class: 'btn', href: to('game', g.game) }, 'Game page'),
@@ -110,7 +110,7 @@ export async function render({ params }) {
     near.includes(current) ? s('circle', { cx: X(current), cy: Y(current), r: size(current) + 1.2, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 0.7, 'pointer-events': 'none' }) : null);
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', `Map of ${plural(near.length, 'goal')}. The list has the same goals.`);
-    map.replaceChildren(svg, h('p', { class: 'soft small', style: 'margin-top:6px' }, `Select a dot to play that goal. Bigger dots were better chances.${far ? ` ${far} from outside the blue line ${far === 1 ? 'is' : 'are'} not drawn.` : ''}`));
+    map.replaceChildren(svg, h('p', { class: 'soft small', style: 'margin-top:6px' }, `Select a dot to play that goal. Dot size scales with expected goals (xG).${far ? ` ${far} from outside the blue line ${far === 1 ? 'is' : 'are'} not drawn.` : ''}`));
   };
   const draw = () => { drawStage(); drawRows(); drawMap(); };
   function choose(g) { at = g; playing = true; sync(); draw(); }
