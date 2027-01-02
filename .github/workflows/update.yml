@@ -37,6 +37,12 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@v2
 
+      # Optional extras from SlotWork. A problem here or below never stops the update.
+      - name: Install slotworkR
+        continue-on-error: true
+        timeout-minutes: 10
+        run: Rscript -e 'if (!requireNamespace("pak", quietly = TRUE)) install.packages("pak"); pak::pak("kylehamilton/slotworkR")'
+
       # Also refits when the model code has changed since the saved models were made.
       - name: Refit models (Mondays, on request, or after a change to the model code)
         id: refit
@@ -52,6 +58,11 @@ jobs:
         run: Rscript update.R
         env:
           FORCE: ${{ steps.refit.outputs.force }}
+
+      - name: Add videos, stars, lines and broadcasters from SlotWork
+        continue-on-error: true
+        timeout-minutes: 15
+        run: Rscript slotwork.R
 
       - name: Check data pipeline
         run: Rscript tests/regression.R

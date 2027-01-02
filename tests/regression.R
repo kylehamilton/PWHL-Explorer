@@ -89,6 +89,20 @@ stopifnot(identical(back$home_win, one$home_win), identical(back$as_of, one$as_o
 stopifnot(nrow(read_record(dir, 2024L)) == 0)
 message("PASS track record keeps the last odds from before each game")
 
+# SlotWork numbers teams and players its own way. Only YouTube links are kept.
+photo <- \(id) paste0("https://slotwork.com/api/images/players/", id, ".jpg")
+recap <- list(
+  game = tibble(game_url = "https://slotwork.com/games/1/", watch_url = "javascript:alert(1)"),
+  teams = tibble(team_id = c(9L, 6L), side = c("home", "away"), xg = c(2, 1)),
+  stars = tibble(rank = 1L, player_headshot_url = photo(34), player_name = "A", team_id = 6L, line = "1G"),
+  goals = tibble(seconds_elapsed = c(60L, 90L), team_id = c(9L, 6L), video_url = c("https://www.youtube.com/watch?v=x&t=5s", NA)),
+  lines = tibble(team_id = 9L, kind = "F", toi_seconds = 300L, players = list(tibble(name = "B", headshot_url = photo(7))))
+)
+x <- slotwork_game(recap, home_id = 101L, away_id = 102L)
+stopifnot(is.na(x$watch), x$stars$id == 34, x$stars$team == 102, nrow(x$goals) == 1, x$goals$team == 101,
+          x$lines$team == 101, x$lines$players[[1]]$id == 7)
+message("PASS SlotWork extras use the league's ids and safe links")
+
 # The saved models must match the code, or the next update will stop.
 stopifnot(models_match())
 message("PASS saved models match the model code")

@@ -5,6 +5,7 @@ import { teamLink, playerLink, groupName, COLS } from '../metrics.js';
 import { scatter } from '../charts.js';
 import { teamColor } from '../theme.js';
 import { gameCard } from './games.js';
+import { loadTv } from '../slotwork.js';
 import { playoffStatus } from '../schedule.js';
 
 // A letter for the eye, and the full words for screen readers.
@@ -97,7 +98,7 @@ function chances(list) {
 }
 
 export async function render() {
-  const [table_, list, games] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json')]);
+  const [table_, list, games] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), loadTv()]);
   const groups = [...new Set(table_.map((t) => t.conference))].sort();
   const done = games.filter((g) => g.final);
   const next = games.filter((g) => !g.final);

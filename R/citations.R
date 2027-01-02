@@ -16,16 +16,19 @@ package_uses <- c(
   rstan = "Runs Stan, the sampler behind the Bayesian models",
   posterior = "Checks that the sampler converged",
   pkgbuild = "Checks for the compiler that Stan needs",
-  jsonlite = "Writes the files this website reads"
+  jsonlite = "Writes the files this website reads",
+  slotworkR = "Goal videos, three stars, line combinations and broadcasters from SlotWork"
 )
 
 # Packages attached with library() or called with ::, read from the code itself.
 packages_used <- function(files = c(list.files("R", full.names = TRUE), "update.R", "fit_models.R")) {
   code <- unlist(lapply(files, readLines, warn = FALSE))
   code <- code[!grepl("^\\s*#", code)]
+  # slotworkR is optional, so cite it only where it is installed.
+  optional <- if (!requireNamespace("slotworkR", quietly = TRUE)) "slotworkR"
   found <- c(str_match_all(code, "library\\((\\w+)\\)") |> map(\(m) m[, 2]) |> unlist(),
              str_match_all(code, "\\b([A-Za-z][\\w.]*)::") |> map(\(m) m[, 2]) |> unlist())
-  sort(setdiff(unique(found), c("base", "stats", "utils", "parallel", bayes_packages)))
+  sort(setdiff(unique(found), c("base", "stats", "utils", "parallel", bayes_packages, optional)))
 }
 
 # Only the weekly script loads these, so their versions are saved with its results.

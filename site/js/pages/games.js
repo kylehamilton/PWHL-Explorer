@@ -5,6 +5,7 @@ import { teamList, badge, distinctColors } from '../theme.js';
 import { chart, niceTicks, shotName } from '../charts.js';
 import { loadRecord, pregame } from '../record.js';
 import { shareButton } from '../share.js';
+import { loadExtras, watchLink, goalVideo, extrasCard } from '../slotwork.js';
 
 const how = (g) => (g.status === 'Final' ? 'Final' : g.status.replace('Final SO', 'Final, shootout').replace(/Final OT(\d?)/, (_, n) => (n ? `Final, ${n} overtimes` : 'Final, overtime')));
 
@@ -18,7 +19,7 @@ export function gameCard(g) {
   }
   const p = g.home_win;
   const [ca, cb] = distinctColors([a, b]);
-  return h('div', { class: 'game' }, h('span', { class: 'soft small' }, `${day(g.date)}, ${/pm|am/.test(g.status) ? g.status : 'time to be set'}`), side(a), side(b),
+  return h('div', { class: 'game' }, h('span', { class: 'soft small' }, `${day(g.date)}, ${/pm|am/.test(g.status) ? g.status : 'time to be set'}`), side(a), side(b), app.tv?.get(g.id) ? h('span', { class: 'soft small' }, `On ${app.tv.get(g.id)}`) : null,
     p === undefined || p === null ? null : [h('div', { class: 'odds', 'aria-hidden': 'true' }, h('i', { style: `width:${100 * (1 - p)}%;background:${ca}` }), h('i', { style: `width:${100 * p}%;background:${cb}` })),
       h('span', { class: 'small' }, `${a.city} ${fmt.pct(1 - p)}, ${b.city} ${Math.round(100 - Math.round((1 - p) * 100))}%`)]);
 }
@@ -133,7 +134,7 @@ export function buildBox(list, g) {
 export async function renderOne({ ids: [id] }) {
   const g = (await inSeason('games.json')).find((x) => x.id === id);
   if (!g || !g.final) return { title: 'Game', view: [h('h1', null, 'No replay for this game'), h('p', { class: 'lead' }, g ? 'It has not been played yet.' : `It is not in ${seasonLabel(app.season)}.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: to('games') }, 'See all games'))] };
-  const [all, record] = await Promise.all([inSeason(`games/${id}.json`), loadRecord()]);
+  const [all, record, extra] = await Promise.all([inSeason(`games/${id}.json`), loadRecord(), loadExtras(id)]);
   const events = all.filter((e) => e.t !== null);
   const [away, home] = [team(g.away), team(g.home)];
   const [cAway, cHome] = distinctColors([away, home]);
@@ -256,7 +257,7 @@ export async function renderOne({ ids: [id] }) {
   const drawFeed = () => {
     const list = until(state.t).filter(inFeed).slice(-60).reverse();
     feed.replaceChildren(...(list.length ? list.map((e) => h('li', null, h('button', { type: 'button', onclick: () => { pause(); seek(e.t); } },
-      h('span', { class: 'num soft' }, eventTime(e)), badge(team(e.team)), h('span', { class: e.event === 'goal' ? 'goal' : null }, tell(e, g))))) : [h('li', { class: 'soft', style: 'padding:10px 6px' }, 'Nothing matches.')]));
+      h('span', { class: 'num soft' }, eventTime(e)), badge(team(e.team)), h('span', { class: e.event === 'goal' ? 'goal' : null }, tell(e, g))), goalVideo(extra, e))) : [h('li', { class: 'soft', style: 'padding:10px 6px' }, 'Nothing matches.')]));
   };
 
   // Box score (updates as the game plays)
@@ -341,7 +342,7 @@ export async function renderOne({ ids: [id] }) {
   return {
     title: `${away.city} at ${home.city}`,
     cleanup: () => { pause(); removeEventListener('keydown', onKey); },
-    view: [h('div', { class: 'titles' }, h('p', { class: 'soft' }, `${day(g.date, true)}. ${(g.venue || '').replace(' | ', ', ')}${g.type === 'playoffs' ? '. Playoffs' : ''}`), h('h1', null, `${away.city} at ${home.city}`), pregame(record, g), shareButton(`${away.city} at ${home.city}`, 'game', id)), board,
+    view: [h('div', { class: 'titles' }, h('p', { class: 'soft' }, `${day(g.date, true)}. ${(g.venue || '').replace(' | ', ', ')}${g.type === 'playoffs' ? '. Playoffs' : ''}`), h('h1', null, `${away.city} at ${home.city}`), pregame(record, g), h('div', { class: 'btns' }, watchLink(extra), shareButton(`${away.city} at ${home.city}`, 'game', id))), board,
       h('section', { class: 'card' },
         h('div', { class: 'head' },
           h('div', { class: 'btns' }, play, h('button', { type: 'button', class: 'btn', onclick: () => jump(-1) }, 'Previous goal'), h('button', { type: 'button', class: 'btn', onclick: () => jump(1) }, 'Next goal')),
@@ -358,6 +359,7 @@ export async function renderOne({ ids: [id] }) {
       h('div', { class: 'grid two' }, card('Who had the better chances?', h('p', { class: 'soft' }, 'Expected goals add up as each team shoots. Dots are goals. Choose a spot to jump there.'), race, h('ul', { class: 'key' }, key(cAway, away.city, true), key(cHome, home.city))),
         card('What happened', feed)),
       card('Box score', boxNote, choices('Show team', [[g.away, away.city], [g.home, home.city], [0, 'Both']], g.away, (v) => { state.boxTeam = v; drawBox(); }), boxWrap),
+      extrasCard(extra, g),
       h('div', null, h('a', { href: to('games') }, 'All games'))]
   };
 }

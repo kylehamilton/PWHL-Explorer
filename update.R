@@ -114,6 +114,11 @@ for (s in setdiff(unique(d$events$season), season)) {
     write_json(update_record(read_record(live, s), NULL, models$replayed, d$schedule, s), staging, s, "record.json")
   }
 }
+# Keep what slotwork.R has added. It is refreshed after this script.
+for (s in list.files(staging)) {
+  kept <- file.path(live, s, c("slotwork", "slotwork.json"))
+  file.copy(kept[file.exists(kept)], file.path(staging, s), recursive = TRUE)
+}
 export_meta(d, season, models, checks, staging, fingerprints)
 publish(staging, live)
 

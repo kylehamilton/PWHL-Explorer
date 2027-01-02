@@ -7,6 +7,7 @@ import { teamColor } from '../theme.js';
 import { picked } from '../models.js';
 import { modelSelect } from '../options.js';
 import { gameCard } from './games.js';
+import { loadTv } from '../slotwork.js';
 import { remainingSOS, playoffStatus } from '../schedule.js';
 import { loadRecord, recordCard } from '../record.js';
 
@@ -22,7 +23,7 @@ const statusChip = (st) => {
 
 export async function render() {
   if (!isCurrent()) return { title: 'Predictions', view: [h('h1', null, 'Predictions'), h('p', { class: 'lead' }, `${seasonLabel(app.season)} is over, so there is nothing left to predict.`), h('div', { class: 'btns' }, h('a', { class: 'btn', href: '#predictions' }, `Go to ${seasonLabel(app.meta.season)}`))] };
-  const [rows, list, games, checks, record] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), load('model_checks.json'), loadRecord()]);
+  const [rows, list, games, checks, record] = await Promise.all([inSeason('teams.json'), players(), inSeason('games.json'), load('model_checks.json'), loadRecord(), loadTv()]);
   const next = games.filter((g) => !g.final && g.home_win !== undefined && g.home_win !== null);
   const regular = games.some((g) => !g.final && g.type === 'regular');
   if (!next.length) return { title: 'Predictions', view: [h('h1', null, 'Predictions'), h('p', { class: 'lead' }, `Every game in ${seasonLabel(app.season)} has been played. Predictions return when next season starts.`)] };
