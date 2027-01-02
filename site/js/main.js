@@ -1,6 +1,6 @@
 // Starts the site, reads the address, and shows the right page.
 import { h, hideTip } from './ui.js';
-import { app, start, seasonLabel } from './data.js';
+import { app, start, seasonLabel, loadRoster } from './data.js';
 import { useTheme, watchDevice } from './theme.js';
 import { recallOptions, startOptions, setAnalyst, drawPanel, drawNotice } from './options.js';
 import { startSearch } from './search.js';
@@ -67,6 +67,8 @@ async function show(keepPlace) {
   const main = $('main');
   if (!keepPlace) main.replaceChildren(h('p', { class: 'loading', role: 'status' }, 'Loading…'));
   try {
+    await loadRoster(season);
+    if (mine !== turn) return;
     const out = await render({ ids, season, params });
     if (mine !== turn) { out.cleanup?.(); return; }
     cleanup = out.cleanup || null;

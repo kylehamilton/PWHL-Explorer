@@ -56,7 +56,7 @@ export function formCard(games, name) {
   const draw = (size) => {
     const points = rolling(games, size, 'points'), xg = rolling(games, size, 'xg'), shots = rolling(games, size, 'shots');
     box.replaceChildren(
-      trend({ series: [{ name: 'Points', color: 'var(--line)', v: points }, { name: 'xG', color: 'var(--main)', dash: '7 4', v: xg }], least: 1,
+      trend({ series: [{ name: 'Points', color: 'var(--line)', v: points }, { name: 'xG', color: 'var(--main)', dash: '6 4', v: xg }], least: 1,
         label: `${name}: points and expected goals a game, averaged over ${size} games.`,
         tips: (i) => [`${day(games[i].date)}, ${games[i].home ? 'vs' : 'at'} ${team(games[i].opponent).city}`, [`${fmt.d2(points[i])} points a game`, `${fmt.d2(xg[i])} expected goals a game`, `${fmt.d1(shots[i])} shots a game`]] }),
       dataTable(null, [{ key: 'date', label: 'Game', name: true, cell: (r) => day(r.date) }, { key: 'points', label: 'Points', fmt: fmt.d2 }, { key: 'xg', label: 'xG', fmt: fmt.d2 }, { key: 'shots', label: 'Shots', fmt: fmt.d1 }],

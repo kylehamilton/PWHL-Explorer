@@ -1,7 +1,7 @@
 // Names and formats for player statistics, shared by several pages.
 import { h, fmt } from './ui.js';
 import { app, team, to } from './data.js';
-import { badge } from './theme.js';
+import { badge, portrait } from './theme.js';
 
 // Ranked against players at the same position. `fan` is the plain-language name.
 export const RANKED = {
@@ -15,10 +15,12 @@ export const RANKED = {
 };
 export const FAN_RANKS = { F: ['goals_60', 'xg_60', 'assists_60', 'penalty_minutes_60'], D: ['assists_60', 'xg_60', 'blocked_shots_60', 'penalty_minutes_60'] };
 export const groupName = (g) => (g === 'D' ? 'defenders' : 'forwards');
-const POS = { C: 'Center', LW: 'Left wing', RW: 'Right wing', LD: 'Left defense', RD: 'Right defense', D: 'Defense', F: 'Forward' };
+const POS = { C: 'Center', LW: 'Left wing', RW: 'Right wing', LD: 'Left defense', RD: 'Right defense', D: 'Defense', F: 'Forward', G: 'Goalie' };
 export const posName = (p) => POS[p] || p;
 
-export const playerLink = (p) => h('a', { class: 'who', href: to('player', p.id) }, badge(team(p.team)), p.name);
+const profileLink = (p, page) => h('a', { class: 'who', href: to(page, p.id) }, portrait(p, team(p.team), true), p.name);
+export const playerLink = (p) => profileLink(p, 'player');
+export const goalieLink = (g) => profileLink(g, 'goalie');
 export const teamLink = (id, full) => h('a', { class: 'who', href: to('team', id) }, badge(team(id)), full ? team(id).name : team(id).city);
 
 // Goals saved above expected: the short name is for analysts.
@@ -40,7 +42,7 @@ export const COLS = {
   points: { key: 'points', label: 'P', long: 'Points' },
   shots: { key: 'shots', label: 'Shots', long: 'Shots on goal' },
   xg: { key: 'xg', label: 'xG', long: 'Expected goals', fmt: fmt.d1 },
-  gax: { key: 'goals_above_xg', label: 'G−xG', long: 'Goals above expected, empty nets excluded', fmt: fmt.sign },
+  gax: { key: 'goals_above_xg', label: 'G−xG', long: 'Goals above expected, empty nets excluded', fmt: fmt.sign, evaluation: true },
   g60: { key: 'goals_60', label: 'G/60', long: 'Goals per 60 minutes', fmt: fmt.d2 },
   a60: { key: 'assists_60', label: 'A/60', long: 'Assists per 60 minutes', fmt: fmt.d2 },
   xg60: { key: 'xg_60', label: 'xG/60', long: 'Expected goals per 60 minutes', fmt: fmt.d2 },

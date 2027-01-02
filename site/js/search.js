@@ -1,7 +1,7 @@
 // Global quick-search dialog (Cmd/Ctrl+K or /) for players, goalies and teams.
 import { h, fmt } from './ui.js';
-import { app, inSeason, players, team, to, seasonLabel } from './data.js';
-import { badge } from './theme.js';
+import { app, inSeason, players, team, to, seasonLabel, withRoster, loadRoster } from './data.js';
+import { badge, portrait } from './theme.js';
 import { posName } from './metrics.js';
 
 const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -37,8 +37,20 @@ export function startSearch() {
   );
 
   async function loadDirectory(season, mine) {
-    const [skaters, goalies, teamsTbl] = await Promise.all([players(), inSeason('goalies.json'), inSeason('teams.json')]);
+    const [skaters, goalies, teamsTbl] = await Promise.all([players(), inSeason('goalies.json'), inSeason('teams.json'), loadRoster(season)]);
     if (mine !== request || season !== app.season || !dialog.open) return;
+    const people = (list, goalie) => withRoster(list, goalie).map((p) => {
+      const t = team(p.team), bio = app.roster.get(p.id);
+      const kind = goalie ? 'goalie' : 'player';
+      const position = goalie ? 'Goalie' : posName(p.pos) || 'Skater';
+      const line = !p.gp ? 'No games' : goalie ? `${fmt.sv(p.save_pct)} SV%` : `${p.points} P (${p.goals}G, ${p.assists}A)`;
+      return {
+        kind, id: p.id, teamId: p.team, name: p.name, number: p.number,
+        key: plain([p.name, t.abbr, t.city, position, p.number, bio?.hometown, bio?.birth_country].join(' ')),
+        sub: `${t.abbr} · ${position} · ${line}`,
+        href: () => to(kind, p.id), rank: !p.gp ? -1 : goalie ? p.minutes / 30 : p.points + p.goals * 0.01
+      };
+    });
     items = [
       ...teamsTbl.map((r) => {
         const t = team(r.id);
@@ -49,24 +61,7 @@ export function startSearch() {
           href: () => to('team', r.id), rank: r.points
         };
       }),
-      ...skaters.map((p) => {
-        const t = team(p.team);
-        return {
-          kind: 'player', id: p.id, teamId: p.team, name: p.name,
-          key: plain(`${p.name} ${t.abbr} ${t.city} ${p.number ?? ''}`),
-          sub: `${t.abbr} \u00b7 ${posName(p.pos)} \u00b7 ${p.points} P (${p.goals}G, ${p.assists}A)`,
-          href: () => to('player', p.id), rank: p.points + p.goals * 0.01
-        };
-      }),
-      ...goalies.map((g) => {
-        const t = team(g.team);
-        return {
-          kind: 'goalie', id: g.id, teamId: g.team, name: g.name,
-          key: plain(`${g.name} ${t.abbr} ${t.city} goalie ${g.number ?? ''}`),
-          sub: `${t.abbr} \u00b7 Goalie \u00b7 ${fmt.sv(g.save_pct)} SV%`,
-          href: () => to('goalie', g.id), rank: g.minutes / 30
-        };
-      })
+      ...people(skaters, false), ...people(goalies, true)
     ];
     indexSeason = season;
     renderResults();
@@ -108,7 +103,8 @@ export function startSearch() {
           class: i === active ? 'active' : null,
           onpointerenter: () => { active = i; updateActive(); },
           onclick: () => go(m)
-        }, h('span', { class: 'who' }, badge(team(m.teamId)), h('strong', null, m.name)), h('span', { class: 'soft small' }, m.sub));
+        }, h('span', { class: 'who' }, m.kind === 'team' ? badge(team(m.teamId)) : portrait(m, team(m.teamId), true),
+          h('strong', null, m.name)), h('span', { class: 'soft small' }, m.sub));
       }));
       input.setAttribute('aria-activedescendant', 'search-opt-' + active);
     }

@@ -1,12 +1,12 @@
 // One player: summary, shot map, rankings, projection, splits and analyst detail.
-import { h, s, fmt, table, card, select, choices, stats, day, csvButton, plural } from '../ui.js';
-import { app, inSeason, load, players, team, to, isCurrent, seasonLabel } from '../data.js';
-import { portrait, teamList } from '../theme.js';
-import { COLS, RANKED, FAN_RANKS, groupName, posName, playerLink, teamLink, percentLikely } from '../metrics.js';
+import { h, s, fmt, table, card, select, choices, day, csvButton, plural, evaluation } from '../ui.js';
+import { app, inSeason, load, players, team, to, isCurrent, seasonLabel, withRoster } from '../data.js';
+import { teamList } from '../theme.js';
+import { COLS, RANKED, FAN_RANKS, groupName, playerLink, percentLikely } from '../metrics.js';
 import { shotExplorer, goalsVsXg, trend } from '../charts.js';
 import { modelChecks } from '../model-checks.js';
 import { picked } from '../models.js';
-import { shareButton } from '../share.js';
+import { profile, noGames } from '../profile.js';
 import { luckCard, formCard } from '../form.js';
 
 const last = (p) => p.name.split(' ').slice(1).join(' ') || p.name;
@@ -102,7 +102,7 @@ function splitsCard(more) {
           { key: 'label', label: 'Situation', name: true },
           { key: 'shots', label: 'Shots' }, { key: 'goals', label: 'G', long: 'Goals' },
           { key: 'sh', label: 'Sh%', long: 'Shooting percentage', fmt: fmt.pct },
-          ...(app.analyst ? [{ key: 'xg', label: 'xG', long: 'Expected goals', fmt: fmt.d2 }, { key: 'gax', label: 'G−xG', long: 'Goals above expected', fmt: fmt.sign }] : [])
+          ...(app.analyst ? [{ key: 'xg', label: 'xG', long: 'Expected goals', fmt: fmt.d2 }, { key: 'gax', label: 'G−xG', long: 'Goals above expected', fmt: fmt.sign, evaluation: true }] : [])
         ]
       }) : h('p', { class: 'soft' }, 'No shots on goal yet.'));
     } else {
@@ -134,8 +134,8 @@ function careerCurve(seasons, name) {
     xg60: r.minutes ? (60 * r.xg) / r.minutes : 0
   }));
   const series = app.analyst
-    ? [{ name: 'Pts/60', color: 'var(--line)', v: rows.map((r) => r.p60) }, { name: 'xG/60', color: 'var(--main)', dash: '7 4', v: rows.map((r) => r.xg60) }]
-    : [{ name: 'Points', color: 'var(--line)', v: rows.map((r) => r.ppg) }, { name: 'Goals', color: 'var(--main)', dash: '7 4', v: rows.map((r) => r.gpg) }];
+    ? [{ name: 'Pts/60', color: 'var(--line)', v: rows.map((r) => r.p60) }, { name: 'xG/60', color: 'var(--main)', dash: '6 4', v: rows.map((r) => r.xg60) }]
+    : [{ name: 'Points', color: 'var(--line)', v: rows.map((r) => r.ppg) }, { name: 'Goals', color: 'var(--main)', dash: '6 4', v: rows.map((r) => r.gpg) }];
   return [h('p', { class: 'soft small' }, app.analyst ? 'Points and expected goals per 60 minutes.' : 'Points and goals per game.'), trend({
     series, dots: true, least: 0.2, xLabels: rows.map((r) => r.label.slice(2)),
     label: `${name}'s numbers by season, over ${rows.length} seasons.`,
@@ -151,28 +151,21 @@ function careerCurve(seasons, name) {
 export async function render({ ids: [id] }) {
   const list = await players();
   const p = list.byId.get(id);
-  const all = teamList().filter((t) => list.some((x) => x.team === t.id));
+  const directory = withRoster(list);
+  const current = directory.find((x) => x.id === id);
+  const all = teamList().filter((t) => directory.some((x) => x.team === t.id));
   const pickPlayer = h('label', { class: 'field' }, 'Player', h('select', { onchange: (e) => { location.hash = to('player', e.target.value); } },
-    p ? null : h('option', { selected: true }, 'Choose a player'),
-    all.map((t) => h('optgroup', { label: t.name }, list.filter((x) => x.team === t.id).sort((a, b) => a.name.localeCompare(b.name)).map((x) => h('option', { value: x.id, selected: x.id === id }, x.name))))));
-  const pickTeam = select('Team', [...(p ? [] : [['', 'Choose a team']]), ...all.map((t) => [t.id, t.name])], p?.team ?? '', (v) => { if (v) location.hash = to('player', list.find((x) => x.team === +v).id); });
+    current ? null : h('option', { selected: true }, 'Choose a player'),
+    all.map((t) => h('optgroup', { label: t.name }, directory.filter((x) => x.team === t.id).sort((a, b) => a.name.localeCompare(b.name)).map((x) => h('option', { value: x.id, selected: x.id === id }, x.name))))));
+  const pickTeam = select('Team', [...(current ? [] : [['', 'Choose a team']]), ...all.map((t) => [t.id, t.name])], current?.team ?? '', (v) => { if (v) location.hash = to('player', directory.find((x) => x.team === +v).id); });
   const picker = h('div', { class: 'controls' }, pickTeam, pickPlayer, p ? h('a', { class: 'btn', href: to('compare', id) }, 'Compare with another player') : null);
 
-  if (!p) {
-    // She may have played in another season: find out before giving up.
-    const found = [];
-    for (const x of app.meta.seasons) { const hit = (await load(x.id + '/players.json')).find((q) => q.id === id); if (hit) found.push([x, hit]); }
-    return {
-      title: 'Player', view: [h('h1', null, found[0]?.[1].name || 'Player not found'),
-        h('p', { class: 'lead' }, found.length ? `She has no regular-season games in ${seasonLabel(app.season)}.` : 'No skater has that number. Goalies are listed on the Goalies page.'),
-        found.length ? h('div', { class: 'btns' }, found.map(([x]) => h('a', { class: 'btn', href: `#player-${id}` + (x.id === app.meta.season ? '' : '-s' + x.id) }, `See ${x.label}`))) : null, picker]
-    };
-  }
+  if (!p) return noGames(id, 'player', picker);
 
   const [more, checks] = await Promise.all([inSeason(`players/${id}.json`), load('model_checks.json')]);
   const t = team(p.team);
   const headline = [['Games', p.gp], ['Goals', p.goals], ['Assists', p.assists], ['Points', p.points]];
-  if (app.analyst) headline.push(['Expected goals', fmt.d1(p.xg)], ['Goals above xG', fmt.sign(p.goals_above_xg)]);
+  if (app.analyst) headline.push(['Expected goals', fmt.d1(p.xg)], ['Goals above xG', evaluation(fmt.sign(p.goals_above_xg))]);
   const logCols = [
     { key: 'date', label: 'Date', name: true, nowrap: true, cell: (r) => h('a', { href: to('game', r.game_id) }, day(r.date)) },
     { key: 'opponent', label: 'Opponent', left: true, get: (r) => (r.home ? 'vs ' : 'at ') + team(r.opponent).city },
@@ -183,10 +176,8 @@ export async function render({ ids: [id] }) {
     title: p.name, team: t,
     view: [
       picker,
-      h('section', { style: 'display:flex;flex-wrap:wrap;gap:20px 40px;align-items:flex-end' },
-        h('div', { class: 'profile' }, portrait(p, t), h('div', { class: 'titles' }, h('p', { class: 'soft' }, teamLink(p.team, true), `, ${posName(p.pos).toLowerCase()}`),
-          h('h1', null, p.name)), h('p', { class: 'lead' }, summary(p)),
-          h('div', { class: 'btns under' }, isCurrent() && p.goals ? h('a', { class: 'btn', href: `${to('goals')}?player=${id}` }, 'Goal videos') : null, shareButton(p.name, 'player', p.id))), stats(headline)),
+      profile(p, 'player', summary(p), headline,
+        isCurrent() && p.goals ? h('a', { class: 'btn', href: `${to('goals')}?player=${id}` }, 'Goal videos') : null),
       h('div', { class: 'grid wide-narrow stretch' },
         card('Shot map', shotExplorer(more.shots, more.games)),
         h('div', { class: 'stack' }, ranks(p), isCurrent() ? projection(p) : null, luckCard(p, checks))),

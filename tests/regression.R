@@ -1,6 +1,18 @@
 # Offline checks using the checked-in exports. Run from the project root.
 invisible(lapply(list.files("R", full.names = TRUE), source))
 
+# Skip staff records. Goalies may have a separate glove hand or just shoots.
+skater <- list(player_id = "42", team_id = "1", name = "A", tp_jersey_number = "4",
+               position = "LD", shoots = "R", birthdate = "2000-01-01", height = "5'7''",
+               hometown = "", birthcntry = "Canada", rookie = "1", player_image = "https://lscluster.hockeytech.com/img/nophoto.png")
+goalie <- modifyList(skater, list(player_id = "43", position = "G", catches = "L",
+                                 player_image = "https://assets.leaguestat.com/pwhl/240x240/43.jpg"))
+profiles <- roster_profiles(team_roster(list(skater, goalie, list(name = "Staff"))))
+stopifnot(identical(profiles$id, 42:43), identical(profiles$hand, c("R", "L")),
+          all(is.na(profiles$hometown)), is.na(profiles$photo[1]), profiles$photo[2] == goalie$player_image,
+          team_roster(list(modifyList(goalie, list(catches = ""))))$shoots_catches == "R")
+message("PASS season roster fields and headshot fallback")
+
 # Replay the opening week with only the first game decided.
 schedule <- jsonlite::fromJSON("site/data/2027/games.json") |>
   filter(type == "regular") |>

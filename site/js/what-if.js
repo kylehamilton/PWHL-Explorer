@@ -22,7 +22,7 @@ export function whatIfCard(rows, games, outlook) {
     out.replaceChildren(table({ rows: changed, sort: 'now', caption: `Playoff odds if ${picks.size === 1 ? 'that result happens' : `those ${picks.size} results happen`}`, cols: [
       { key: 'id', label: 'Team', name: true, get: (r) => team(r.id).city, cell: (r) => teamLink(r.id) },
       { key: 'was', label: 'Before', fmt: fmt.odds }, { key: 'now', label: 'After', fmt: fmt.odds },
-      { key: 'move', label: 'Change', long: 'Change in percentage points', fmt: fmt.signN }] }));
+      { key: 'move', label: 'Change', long: 'Change in percentage points', fmt: fmt.signN, evaluation: true }] }));
   };
   const fill = () => {
     const shown = next.filter((g) => !mine || g.home === mine || g.away === mine).slice(0, 8);

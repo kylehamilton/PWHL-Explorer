@@ -34,9 +34,9 @@ export function winCard(events, g, { end, periods, colorOf, seek, onMove, tell }
     onMove((t) => { cursor.setAttribute('x1', px(t)); cursor.setAttribute('x2', px(t)); });
     const shown = periods.filter(([t]) => t < end - 60);
     const svg = s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}`, style: 'cursor:pointer;touch-action:pan-y' },
-      [0, 0.5, 1].map((v) => [s('line', { x1: L, x2: R, y1: py(v), y2: py(v), stroke: v === 0.5 ? 'var(--control)' : 'var(--faint)', 'stroke-dasharray': v === 0.5 ? '4 4' : null }), s('text', { x: L - 6, y: py(v) + 4, 'text-anchor': 'end' }, fmt.pct(Math.max(v, 1 - v)))]),
+      [0, 0.5, 1].map((v) => [s('line', { x1: L, x2: R, y1: py(v), y2: py(v), stroke: v === 0.5 ? 'var(--baseline)' : 'var(--faint)', 'stroke-width': v === 0.5 ? 1.5 : 1, 'stroke-dasharray': v === 0.5 ? '6 4' : null }), s('text', { x: L - 6, y: py(v) + 4, 'text-anchor': 'end' }, fmt.pct(Math.max(v, 1 - v)))]),
       shown.map(([t, label]) => [t ? s('line', { x1: px(t), x2: px(t), y1: T, y2: B, stroke: 'var(--rule)' }) : null, s('text', { x: px(t) + 3, y: hgt - 6 }, label)]),
-      s('path', { d: pts.map((p, i) => `${i ? 'L' : 'M'}${px(p.t).toFixed(1)} ${py(p.wp).toFixed(1)}`).join(''), fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2, 'stroke-linejoin': 'round' }),
+      s('path', { d: pts.map((p, i) => `${i ? 'L' : 'M'}${px(p.t).toFixed(1)} ${py(p.wp).toFixed(1)}`).join(''), fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }),
       goals.map((e) => s('circle', { cx: px(e.t), cy: py(e.wp), r: 5, fill: colorOf(e.team), stroke: 'var(--dot-ring)', 'stroke-width': 2 })),
       s('text', { class: 'strong halo', x: L + 6, y: T + 14 }, `${home.city} wins`), s('text', { class: 'strong halo', x: L + 6, y: B - 6 }, `${away.city} wins`), cursor);
     const time = (e) => Math.max(0, Math.min(end, ((e.clientX - svg.getBoundingClientRect().left - L) / (R - L)) * end));

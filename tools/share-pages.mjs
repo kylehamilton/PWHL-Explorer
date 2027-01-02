@@ -1,7 +1,7 @@
 // Run when the site is published: node tools/share-pages.mjs https://you.github.io/pwhl-site
 // Makes the small pages that give shared links a title and a picture, and puts
 // the site's address into index.html. Nothing here is saved to the repository.
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 
 const site = (process.argv[2] || '').replace(/\/*$/, '/');
 if (!/^https?:\/\/[^/]+\//.test(site)) { console.error('Give the address of the site, such as https://you.github.io/pwhl-site'); process.exit(1); }
@@ -14,7 +14,11 @@ const day = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { 
 
 const meta = read('meta'), season = meta.season, label = meta.seasons.find((s) => s.id === season).label;
 const teams = new Map(read('teams').map((t) => [t.id, t]));
-const photos = new Map(JSON.parse(readFileSync(`${root}/photos/list.json`, 'utf8')).map((f) => [parseInt(f, 10), f]));
+const roster = existsSync(`${root}/data/${season}/roster.json`) ? read(`${season}/roster`) : [];
+const photos = new Map(roster.map((p) => [p.id, p.photo]));
+for (const f of JSON.parse(readFileSync(`${root}/photos/list.json`, 'utf8'))) {
+  photos.set(parseInt(f, 10), `${site}photos/${f}`);
+}
 
 const tags = (title, text, url, image) => `<meta property="og:site_name" content="PWHL Explorer">
 <meta property="og:type" content="website">
@@ -36,7 +40,7 @@ function page(key, title, text, photo) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} | PWHL Explorer</title>
 <meta name="description" content="${esc(text)}">
-${tags(title, text, `${site}share/${key}.html`, photo && `${site}photos/${photo}`)}
+${tags(title, text, `${site}share/${key}.html`, photo)}
 <meta http-equiv="refresh" content="0; url=${to}">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 </head>
@@ -49,11 +53,17 @@ ${tags(title, text, `${site}share/${key}.html`, photo && `${site}photos/${photo}
   count++;
 }
 
-for (const p of read(`${season}/players`)) {
+const players = read(`${season}/players`), goalies = read(`${season}/goalies`);
+const played = new Set([...players, ...goalies].map((p) => p.id));
+for (const p of roster.filter((p) => !played.has(p.id))) {
+  page(`${p.pos === 'G' ? 'goalie' : 'player'}-${p.id}`, `${p.name}, ${teams.get(p.team).name}`,
+    `No regular-season games in ${label}.`, photos.get(p.id));
+}
+for (const p of players) {
   page(`player-${p.id}`, `${p.name}, ${teams.get(p.team).name}`,
     `${plural(p.goals, 'goal')}, ${plural(p.assists, 'assist')} and ${plural(p.points, 'point')} in ${plural(p.gp, 'game')} in ${label}.`, photos.get(p.id));
 }
-for (const g of read(`${season}/goalies`)) {
+for (const g of goalies) {
   const sv = g.save_pct == null ? '' : `, with a ${g.save_pct.toFixed(3).replace(/^0/, '')} save percentage`;
   page(`goalie-${g.id}`, `${g.name}, ${teams.get(g.team).name}`, `Goalie. ${plural(g.gp, 'game')} in ${label}${sv}.`, photos.get(g.id));
 }

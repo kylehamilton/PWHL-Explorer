@@ -2,6 +2,7 @@
 import { h, s, fmt, card, select, choices, day, showTip, hideTip, table, plural, gameClock, startText } from '../ui.js';
 import { app, inSeason, team, to, seasonLabel } from '../data.js';
 import { teamList, badge, distinctColors } from '../theme.js';
+import { playerLink, goalieLink } from '../metrics.js';
 import { chart, niceTicks, shotName } from '../charts.js';
 import { loadRecord, pregame } from '../record.js';
 import { shareButton } from '../share.js';
@@ -213,7 +214,7 @@ export async function renderOne({ ids: [id] }) {
     moveLine();
     const visiblePeriods = periods.filter(([t]) => t < end - 60);
     const svg = s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}`, style: 'cursor:pointer;touch-action:pan-y' },
-      niceTicks(top, 3).map((v) => [s('line', { x1: L, x2: R, y1: py(v), y2: py(v), stroke: 'var(--faint)' }), s('text', { x: L - 6, y: py(v) + 4, 'text-anchor': 'end' }, v)]),
+      niceTicks(top, 3).map((v) => [s('line', { x1: L, x2: R, y1: py(v), y2: py(v), stroke: v ? 'var(--faint)' : 'var(--baseline)', 'stroke-width': v ? 1 : 1.5 }), s('text', { x: L - 6, y: py(v) + 4, 'text-anchor': 'end' }, v)]),
       visiblePeriods.map(([t, label]) => s('text', { x: px(t) + 3, y: hgt - 6 }, label)),
       visiblePeriods.filter(([t]) => t > 0).map(([t]) => s('line', { x1: px(t), x2: px(t), y1: 10, y2: hgt - 26, stroke: 'var(--rule)' })),
       s('path', { d: steps(g.away), fill: 'none', stroke: cAway, 'stroke-width': 2.5, 'stroke-dasharray': '7 3' }), s('path', { d: steps(g.home), fill: 'none', stroke: cHome, 'stroke-width': 2.5 }),
@@ -279,12 +280,12 @@ export async function renderOne({ ids: [id] }) {
       { key: 'goals', label: 'G', long: 'Goals (excluding shootout)' }, { key: 'shots', label: 'Shots', long: 'Shots on goal' },
       ...(app.analyst ? [{ key: 'xg', label: 'xG', long: 'Expected goals', fmt: fmt.d2 }] : []),
       { key: 'sv', label: 'Saves', long: 'Goaltender saves' }, { key: 'sv_pct', label: 'SV%', long: 'Team save percentage', fmt: fmt.sv },
-      ...(app.analyst ? [{ key: 'gsax', label: 'GSAx', long: 'Goals saved above expected', fmt: fmt.sign }] : []),
+      ...(app.analyst ? [{ key: 'gsax', label: 'GSAx', long: 'Goals saved above expected', fmt: fmt.sign, evaluation: true }] : []),
       { key: 'blocks', label: 'Blk', long: 'Blocked shots' }, { key: 'hits', label: 'Hits' }, { key: 'fo', label: 'FO W', long: 'Faceoffs won' }, { key: 'pim', label: 'PIM', long: 'Penalty minutes' }
     ];
     const sideRows = skaters.filter((s_) => !state.boxTeam || s_.team === state.boxTeam);
     const skaterCols = [
-      { key: 'name', label: 'Player', name: true, cell: (r) => (r.id ? h('a', { href: to(r.goalie ? 'goalie' : 'player', r.id) }, r.goalie ? r.name + ' (G)' : r.name) : r.name) },
+      { key: 'name', label: 'Player', name: true, cell: (r) => !r.id ? r.name : r.goalie ? [goalieLink(r), ' (G)'] : playerLink(r) },
       ...(!state.boxTeam ? [{ key: 'team', label: 'Team', left: true, get: (r) => team(r.team).abbr }] : []),
       { key: 'goals', label: 'G', long: 'Goals' }, { key: 'assists', label: 'A', long: 'Assists' }, { key: 'points', label: 'P', long: 'Points' },
       { key: 'shots', label: 'Shots', long: 'Shots on goal' },

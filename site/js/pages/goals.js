@@ -3,7 +3,7 @@
 // YouTube, and the times within them come from SlotWork.
 import { h, s, fmt, select, day, gameClock, plural, tip } from '../ui.js';
 import { app, inSeason, team, to, seasonLabel } from '../data.js';
-import { teamList, badge } from '../theme.js';
+import { teamList, portrait } from '../theme.js';
 import { halfRink, shotName } from '../charts.js';
 import { shareButton } from '../share.js';
 
@@ -79,7 +79,7 @@ export async function render({ params }) {
         h('strong', null, g.player), h('span', null, score(g))));
     const help = [g.assist_1, g.assist_2].filter(Boolean), feet = g.x === null ? null : Math.round(Math.hypot(89 - g.x, g.y));
     about.replaceChildren(
-      h('h2', { class: 'who' }, badge(t), h('a', { href: to('player', g.player_id) }, g.player)),
+      h('h2', { class: 'who' }, portrait({ id: g.player_id }, t, true), h('a', { href: to('player', g.player_id) }, g.player)),
       h('p', null, help.length ? `Assists: ${help.join(' and ')}` : 'Unassisted'),
       h('p', null, `${score(g)}. ${day(g.date)}, ${gameClock(g.t, g.period)[1]} left in ${g.period > 3 ? 'overtime' : `the ${gameClock(g.t, g.period)[0]}`}. ${sentence(KIND_WORDS(g))}`),
       feet === null ? null : h('p', { class: 'soft' }, `${shotName(g.type)} from ${feet} feet.${g.xg === null ? '' : app.analyst ? ` xG ${fmt.d2(g.xg)}.` : ` Shots like this go in about ${Math.max(1, Math.round(g.xg * 100))}% of the time.`}`));
@@ -93,7 +93,7 @@ export async function render({ params }) {
     const current = at || list[0];
     count.textContent = `${plural(list.length, 'goal')}`;
     rows.replaceChildren(...list.slice(0, shown).map((g) => h('li', null, h('button', { type: 'button', 'aria-current': g === current ? 'true' : null, onclick: () => { choose(g); stage.scrollIntoView({ block: 'nearest' }); } },
-      badge(team(g.team)), h('span', null, h('b', null, g.player), h('br'), h('span', { class: 'soft small' }, [`${day(g.date)} ${versus(g)}`, ...KIND_WORDS(g)].join(', ')))))));
+      portrait({ id: g.player_id }, team(g.team), true), h('span', null, h('b', null, g.player), h('br'), h('span', { class: 'soft small' }, [`${day(g.date)} ${versus(g)}`, ...KIND_WORDS(g)].join(', ')))))));
     // Keep the chosen goal in sight. It has no place on the page until later
     // the first time this runs.
     requestAnimationFrame(() => {

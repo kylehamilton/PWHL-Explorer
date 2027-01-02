@@ -6,6 +6,7 @@ install.packages(
     "dplyr",
     "fastRhockey",
     "glmnet",
+    "httr2",
     "jsonlite",
     "mgcv",
     "pkgbuild",

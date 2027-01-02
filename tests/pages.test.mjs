@@ -14,7 +14,11 @@ import { extname, join, normalize } from 'node:path';
 const read = (path) => JSON.parse(readFileSync(`site/data/${path}.json`, 'utf8'));
 const meta = read('meta'), now = meta.season, past = meta.seasons.find((s) => s.id !== now)?.id;
 const last = (list) => list.filter((g) => g.final).at(-1)?.id;
+const roster = existsSync(`site/data/${now}/roster.json`) ? read(now + '/roster') : [];
+const played = new Set([...read(now + '/players'), ...read(now + '/goalies')].map((p) => p.id));
+const extra = roster.find((p) => !played.has(p.id) && !p.photo) || roster.find((p) => !played.has(p.id));
 const PAGES = ['league', 'players', `player-${read(now + '/players')[0].id}`, 'compare', 'goalies', `goalie-${read(now + '/goalies')[0].id}`,
+  ...(roster.length ? ['players?view=roster'] : []), ...(extra ? [`${extra.pos === 'G' ? 'goalie' : 'player'}-${extra.id}`] : []),
   'teams', `team-${read(now + '/teams')[0].id}`, 'matchup', `matchup-${read(now + '/teams').slice(-2).map((t) => t.id).join('-')}`, 'games', `game-${last(read(now + '/games'))}`,
   ...read(now + '/games').filter((g) => !g.final).slice(0, 1).map((g) => `game-${g.id}`), 'goals', 'predictions', 'methods',
   ...(past ? [`league-s${past}`, `player-${read(past + '/players')[0].id}-s${past}`, `team-${read(past + '/teams')[0].id}-s${past}`,
@@ -116,6 +120,8 @@ const ACCESS = `(() => {
     if (e.matches('button,a[href]') && !(e.textContent.trim() || e.ariaLabel || e.title)) wrong.add('no name ' + e.outerHTML.slice(0, 80));
     if (e.matches('select,input') && !(e.ariaLabel || e.labels?.length || e.getAttribute('aria-labelledby'))) wrong.add('no label ' + e.outerHTML.slice(0, 80));
   }
+  const player = document.querySelector('.player-list tbody th.name:has(.thumb)');
+  if (player && innerWidth <= 600 && (player.offsetWidth < innerWidth * 0.32 || player.offsetWidth > innerWidth * 0.47)) wrong.add('sticky player column width ' + player.offsetWidth);
   for (const p of document.querySelectorAll('main svg')) if (shown(p) && !p.closest('[aria-hidden=true]') && !p.getAttribute('aria-label')) wrong.add('picture with no description');
   const levels = [...document.querySelectorAll('main :is(h1,h2,h3,h4)')].filter(shown).map((x) => +x.tagName[1]);
   if (levels.filter((v) => v === 1).length !== 1) wrong.add('not one main heading');
@@ -124,6 +130,7 @@ const ACCESS = `(() => {
 })()`;
 
 for (const [name, width, height, analyst, look] of [['fan view on a phone', 390, 844, false, 'light'], ['analyst mode on a desktop', 1280, 900, true, 'dark'],
+  ['analyst mode on a dark phone', 390, 844, true, 'dark'], ['fan view on a light desktop', 1440, 900, false, 'light'],
   ['fan view on a tablet', 768, 1024, false, 'dark'], ['analyst mode on a narrow screen', 320, 640, true, 'light']]) {
   test(name, { skip, timeout: 180000 }, async (t) => {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });

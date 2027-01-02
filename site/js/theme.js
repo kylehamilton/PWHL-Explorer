@@ -7,7 +7,9 @@ import { app } from './data.js';
 // Purple is the league's own color, but it has not published hex codes. These
 // shades were picked for this site.
 const LEAGUE = { dark: '#2D1457', main: '#6B35B5', goal: '#6B35B5', line: '#B02A77', saved: '#CDBBEA', pop: '#C7A5F7' };
-const SURFACE = { light: '#FFFFFF', dark: '#1F1929' };
+// Match --card and --faint. A meter needs contrast against its track as well.
+const SURFACE = { light: '#FFFFFF', dark: '#1B2130' };
+const TRACK = { light: '#E4E9F1', dark: '#30394B' };
 export const isDark = () => document.documentElement.dataset.look === 'dark';
 const surface = () => (isDark() ? SURFACE.dark : SURFACE.light);
 
@@ -28,10 +30,10 @@ const strength = (hex) => { const [, a, b] = oklab(hex); return Math.hypot(a, b)
 
 // Move a color toward white (dark mode) or black (light mode) until it stands
 // out enough from the background.
-export function readable(hex, min = 3) {
+export function readable(hex, min = 3, background = surface()) {
   const end = isDark() ? 1 : 0;
   let out = hex;
-  for (let k = 0.05; contrast(out, surface()) < min && k <= 1; k += 0.05) {
+  for (let k = 0.05; contrast(out, background) < min && k <= 1; k += 0.05) {
     out = '#' + rgb(hex).map((v) => Math.round(255 * (v + (end - v) * k)).toString(16).padStart(2, '0')).join('');
   }
   return out;
@@ -39,23 +41,35 @@ export function readable(hex, min = 3) {
 const vivid = (list, min) => list.map((c) => readable(c, min)).sort((a, b) => strength(b) - strength(a))[0];
 
 // One color that stands for a team in bars and dots.
-export const teamColor = (t) => (isDark() ? vivid([t.main, t.goal, t.pop], 3.5) : t.dark);
+export const teamColor = (t) => (isDark() ? readable(vivid([t.main, t.goal, t.pop], 4), 3, TRACK.dark) : t.dark);
 
 // ---- Page colors ----
 const chosen = () => app.teams.get(app.colors) || null;
-export function useTheme(t) {
-  const c = t || chosen() || LEAGUE;
+export function themeColors(c = LEAGUE) {
   const v = { dark: c.dark, pop: c.pop };
   if (isDark()) {
     v.goal = vivid([c.goal, c.main, c.pop], 5);
-    v.main = readable(c.main, 3.5);
-    v.bar = vivid([c.main, c.goal, c.pop], 4);
-    if (apart(v.main, v.goal) < 18) v.main = '#B9AFCB'; // two lines on one chart must differ
-    Object.assign(v, { line: v.goal, saved: '#5E5672', 'saved-line': '#A89FBC', solid: vivid([c.main, c.goal, c.pop], 6), 'on-solid': '#17111F', link: vivid([c.main, c.goal, c.pop], 6) });
+    v.bar = teamColor(c);
+    const solid = vivid([c.main, c.goal, c.pop], 6.5);
+    Object.assign(v, { line: v.goal, saved: '#49576E', 'saved-line': '#B9C3D5', solid, 'on-solid': '#11151E', link: solid });
   } else {
+    const accent = { MIN: '#8955AC', SEA: '#40768E' }[c.abbr] || c.main;
     const saved = contrast(c.saved, SURFACE.light) < 1.25 ? '#C7D3E3' : c.saved;
-    Object.assign(v, { goal: readable(c.goal), main: readable(c.main), bar: readable(c.main), line: c.line, saved, 'saved-line': c.dark, solid: c.dark, 'on-solid': '#FFFFFF', link: readable(c.main, 5.5) });
+    const goal = c.abbr === 'SJ' ? '#BD5500' : readable(c.goal, 3.5);
+    Object.assign(v, { goal, bar: readable(accent, 3.2, TRACK.light), line: readable(c.line, 3.5),
+      saved, 'saved-line': c.dark, solid: c.dark, 'on-solid': '#FFFFFF',
+      link: c === LEAGUE ? '#6431A8' : readable(accent, 5.5) });
   }
+  // Preserve the club's secondary color where the two strokes remain distinct.
+  const secondary = !isDark() && c.abbr === 'NY' ? '#2876AC' : readable(c.main, 4);
+  const alternatives = isDark() ? ['#86B9FF', '#FFC482', '#D3B4FF'] : ['#2876AC', '#AC4C1C', '#7747A1'];
+  v.main = apart(secondary, v.line) >= 20 ? secondary :
+    alternatives.sort((a, b) => apart(b, v.line) - apart(a, v.line))[0];
+  return v;
+}
+export function useTheme(t) {
+  const c = t || chosen() || LEAGUE;
+  const v = themeColors(c);
   for (const [k, x] of Object.entries(v)) document.documentElement.style.setProperty('--' + k, x);
   const stripe = [...new Set([c.pop, c.saved, c.main, c.goal])].filter((x) => x !== c.dark);
   document.getElementById('stripe').replaceChildren(...stripe.map((x) => h('span', { style: 'background:' + x })));
@@ -79,14 +93,22 @@ export const badge = (t, big) => h('span', {
   style: `background:${t.dark};box-shadow:inset 0 0 0 ${big ? 5 : 3}px ${t.pop}`
 });
 
-// A player's photo if there is one in site/photos, or else her number in team colors.
-export function portrait(p, t) {
-  const number = () => h('div', { class: 'portrait', role: 'img', 'aria-label': p.number ? `Number ${p.number}` : t.name, style: `background:${t.dark};box-shadow:inset 0 -8px 0 ${t.pop}` }, h('span', { 'aria-hidden': 'true' }, p.number ?? t.abbr));
-  const photo = app.photos.get(p.id);
-  if (!photo) return number();
-  const img = h('img', { class: 'portrait', src: photo, alt: `Photo of ${p.name}`, width: 128, height: 128 });
-  img.addEventListener('error', () => img.replaceWith(number()));
-  return img;
+// Local portraits take precedence. A missing or broken image leaves the
+// jersey number visible without moving the name or changing the link text.
+export function portrait(p, t, small = false) {
+  const bio = app.roster.get(p.id);
+  const photo = app.photos.get(p.id) || bio?.photo;
+  const size = small ? 34 : 156;
+  return h('span', {
+    class: small ? 'portrait thumb' : 'portrait', 'aria-hidden': small ? 'true' : null,
+    'data-number': p.number ?? bio?.number ?? t.abbr,
+    style: `--jersey:${t.dark};--trim:${t.pop}`
+  }, photo ? h('img', {
+    width: size, height: size, alt: small ? '' : `Photo of ${p.name}`,
+    loading: small ? 'lazy' : 'eager', decoding: 'async', referrerpolicy: 'no-referrer',
+    onload: (e) => e.currentTarget.classList.add('loaded'),
+    onerror: (e) => e.currentTarget.remove(), src: photo
+  }) : null);
 }
 
 // Each team starts from the color of its badge. Two navy teams would look the same,

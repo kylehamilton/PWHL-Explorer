@@ -1,7 +1,7 @@
 // Loads the JSON files that update.R writes, and keeps what it has loaded.
 
 export const app = {
-  meta: null, teams: new Map(), season: null, photos: new Map(),
+  meta: null, teams: new Map(), season: null, photos: new Map(), roster: new Map(),
   analyst: false,   // Analyst mode
   look: 'auto',     // light, dark or auto
   colors: 0,        // a team id, or 0 for PWHL colors
@@ -68,6 +68,18 @@ export const team = (id) => app.teams.get(id) || { id, abbr: '–', city: 'Unkno
 
 // Links keep the season you are looking at: #player-34, or #player-34-s2026.
 export const to = (...parts) => '#' + parts.join('-') + (isCurrent() ? '' : '-s' + app.season);
+
+// A missing roster should never prevent the game data from opening.
+export async function loadRoster(season) {
+  const rows = await load(season + '/roster.json').catch(() => []);
+  if (season === app.season) app.roster = new Map(rows.map((p) => [p.id, p]));
+}
+
+// Include roster-only players in directories, never in statistics or rankings.
+export function withRoster(list, goalies = false) {
+  const played = new Set(list.map((p) => p.id));
+  return list.concat([...app.roster.values()].filter((p) => (p.pos === 'G') === goalies && !played.has(p.id)));
+}
 
 export async function players(xg) {
   const list = await load(app.season + '/players.json', xg);

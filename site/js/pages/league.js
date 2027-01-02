@@ -1,9 +1,9 @@
 // League: today's games, latest results, standings, leaders and odds.
 import { h, fmt, table, card, choices, dataTable, plural, day, startTime } from '../ui.js';
 import { app, inSeason, players, team, to, isCurrent, seasonLabel } from '../data.js';
-import { teamLink, playerLink, groupName, COLS, gsaxLabel } from '../metrics.js';
+import { teamLink, playerLink, goalieLink, groupName, COLS, gsaxLabel } from '../metrics.js';
 import { scatter } from '../charts.js';
-import { teamColor, badge } from '../theme.js';
+import { teamColor } from '../theme.js';
 import { gameCard } from './games.js';
 import { loadTv } from '../slotwork.js';
 import { playoffStatus } from '../schedule.js';
@@ -38,7 +38,7 @@ export const standingsTable = (rows, title, status = null) => table({
     { key: 'otl', label: 'OTL', long: 'Overtime and shootout losses, 1 point' },
     { key: 'rl', label: 'L', long: 'Regulation losses' },
     { key: 'gf', label: 'GF', long: 'Goals for' }, { key: 'ga', label: 'GA', long: 'Goals against' },
-    { key: 'diff', label: 'Diff', long: 'Goal difference', get: (r) => r.gf - r.ga, fmt: fmt.signN },
+    { key: 'diff', label: 'Diff', long: 'Goal difference', get: (r) => r.gf - r.ga, fmt: fmt.signN, evaluation: true },
     ...(app.analyst ? [{ key: 'xg_share', label: 'xG%', long: 'Share of expected goals', fmt: fmt.pct }] : []),
     { key: 'last_five', label: 'Last 5', long: 'Last five games, oldest first. O is an overtime or shootout loss', fixed: true },
     { key: 'rank', label: 'Rank', long: 'Rank. Ties go to regulation wins, all wins, head-to-head points, then goal difference' }
@@ -107,8 +107,8 @@ export function goalieLeaders(list, n = 5) {
 }
 const goaliesCard = (list) => (list.length ? card('Leading goalies', h('p', { class: 'soft small' }, 'By goals saved above expected: how many fewer she has allowed than an average goalie facing the same shots.'),
   table({ label: 'Leading goalies', rows: goalieLeaders(list), cols: [
-    { key: 'name', label: 'Goalie', name: true, cell: (g) => h('a', { class: 'who', href: to('goalie', g.id) }, badge(team(g.team)), g.name) },
-    { key: 'save_pct', label: 'SV%', long: 'Save percentage', fmt: fmt.sv }, { key: 'saved_above_xg', label: gsaxLabel(), long: 'Goals saved above expected', fmt: fmt.sign }] }),
+    { key: 'name', label: 'Goalie', name: true, cell: goalieLink },
+    { key: 'save_pct', label: 'SV%', long: 'Save percentage', fmt: fmt.sv }, { key: 'saved_above_xg', label: gsaxLabel(), long: 'Goals saved above expected', fmt: fmt.sign, evaluation: true }] }),
   h('a', { href: to('goalies') }, 'All goalies')) : null);
 
 // Whose playoff odds moved most over the last week or so.
@@ -124,7 +124,7 @@ function moversCard(history) {
   const m = movers(history);
   return m && card('Biggest changes in playoff odds', table({ label: 'Biggest changes in playoff odds', rows: m.rows, cols: [
     { key: 'id', label: 'Team', name: true, cell: (r) => teamLink(r.id) }, { key: 'was', label: m.since.start ? 'Preseason' : day(m.since.date), fmt: fmt.odds }, { key: 'now', label: 'Now', fmt: fmt.odds },
-    { key: 'move', label: 'Change', long: 'Change in percentage points', fmt: fmt.signN }] }), h('a', { href: to('predictions') }, 'Odds for every team'));
+    { key: 'move', label: 'Change', long: 'Change in percentage points', fmt: fmt.signN, evaluation: true }] }), h('a', { href: to('predictions') }, 'Odds for every team'));
 }
 
 // Is a game on the visitor's own calendar day?

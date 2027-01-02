@@ -10,7 +10,7 @@ suppressPackageStartupMessages({
 
 # Names such as Montr\u00e9al and Fran\u00e7ois need a UTF-8 locale.
 if (!l10n_info()[["UTF-8"]])
-  suppressWarnings(Sys.setlocale("LC_CTYPE", "C.UTF-8"))
+  suppressWarnings(Sys.setlocale("LC_CTYPE", if (.Platform$OS.type == "windows") ".UTF-8" else "C.UTF-8"))
 
 # Seasons are named by the year they end in: 2027 means 2026-27.
 # Set PWHL_SEASON to rebuild an older season.
@@ -165,7 +165,7 @@ teams <- tribble(
   "DET",
   "Detroit",
   "Detroit Clutch",
-  "#000000",
+  "#11151E",
   "#000000",
   "#C02B2D",
   "#C02B2D",

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { setImmediate as flush } from 'node:timers/promises';
 import { app, forget, players } from '../site/js/data.js';
-import { gameClock, startText, startTime } from '../site/js/ui.js';
+import { evaluation, fmt, gameClock, startText, startTime } from '../site/js/ui.js';
 import { playoffStatus, remainingSOS } from '../site/js/schedule.js';
 import { MODELS } from '../site/js/models.js';
 import { grade, score } from '../site/js/record.js';
@@ -57,7 +57,79 @@ const { weekBefore } = await import('../site/js/follow.js');
 const { simulate } = await import('../site/js/simulate.js');
 const { luck, rolling } = await import('../site/js/form.js');
 const { winPoints } = await import('../site/js/win-line.js');
-const { contrast, distinctColors } = await import('../site/js/theme.js');
+const { contrast, distinctColors, portrait, themeColors } = await import('../site/js/theme.js');
+const { heatFill } = await import('../site/js/charts.js');
+const { birthInfo, profile } = await import('../site/js/profile.js');
+
+test('league and team colors contrast with both sets of UI and chart surfaces', (t) => {
+  const { dataset } = document.documentElement, original = dataset.look;
+  t.after(() => { dataset.look = original; });
+  const css = readFileSync('site/css/style.css', 'utf8');
+  for (const look of ['light', 'dark']) {
+    dataset.look = look;
+    const block = css.split(look === 'light' ? ':root{' : ':root[data-look=dark]{')[1].split('}')[0];
+    const colors = Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#\w{6})/g)].map(([, key, value]) => [key, value]));
+    for (const team of [undefined, ...app.teams.values()]) {
+      const v = { ...colors, ...themeColors(team) };
+      const check = (a, b, min) => assert.ok(contrast(v[a], v[b]) >= min, `${look} ${team?.abbr || 'league'}: ${a} on ${b}`);
+      check('bar', 'faint', 3);
+      check('main', 'card', 3);
+      check('line', 'card', 3);
+      check('goal', 'rink', 3);
+      check('solid', 'on-solid', 4.5);
+      for (const fg of ['link', 'warm', 'cool', 'soft']) {
+        for (const bg of ['card', 'stripe', 'hover', 'row']) check(fg, bg, 4.5);
+      }
+      assert.notEqual(v.main, v.line);
+    }
+  }
+});
+
+test('statistical colors retain direction, neutral rounding and common shot map limits', () => {
+  assert.equal(evaluation(fmt.sign(1)).attrs.class, 'positive');
+  assert.equal(evaluation(fmt.sign(-1)).attrs.class, 'negative');
+  assert.equal(evaluation(fmt.sign(-0.02)), '0.0');
+  assert.equal(evaluation(fmt.sign(null)), '–');
+  assert.match(heatFill(0), /--neutral.* 0%/);
+  assert.match(heatFill(-0.05), /--cool-mid/);
+  assert.match(heatFill(0.05), /--warm-mid/);
+  assert.equal(heatFill(1), heatFill(0.1));
+  assert.equal(heatFill(-1), heatFill(-0.1));
+  assert.notEqual(heatFill(0.025), heatFill(0.05));
+});
+
+test('birthdays use a calendar date and never shift a day with the time zone', () => {
+  assert.equal(birthInfo('1994-04-13', new Date(2027, 3, 12)), 'Apr 13, 1994 (age 32)');
+  assert.equal(birthInfo('1994-04-13', new Date(2027, 3, 13)), 'Apr 13, 1994 (age 33)');
+  assert.equal(birthInfo(null), null);
+});
+
+test('roster profiles, directory filters, local photo overrides and missing headshots', async (t) => {
+  const { roster, season, photos } = app;
+  t.after(() => Object.assign(app, { roster, season, photos }));
+  const g = { id: 6, name: 'Aerin Frankel', pos: 'G', team: 1, number: 31, hand: 'L', hometown: 'Chappaqua, NY', photo: 'https://assets.leaguestat.com/pwhl/240x240/6.jpg' };
+  const p = { id: 427, name: 'Payten Evans', pos: 'LD', team: 11, number: 4, hand: 'R', rookie: true };
+  app.season = app.meta.season;
+  app.roster = new Map([[6, g], [427, p]]);
+  app.photos = new Map();
+  const goalie = profile(g, 'goalie');
+  assert.match(goalie.textContent, /#31.*CatchesLeft.*Chappaqua/);
+  assert.equal(goalie.find('src', g.photo).attrs.alt, 'Photo of Aerin Frankel');
+  const skater = profile(p, 'player');
+  assert.match(skater.textContent, /Rookie.*ShootsRight/);
+  assert.doesNotMatch(skater.textContent, /Hometown|undefined|null/);
+  assert.equal(skater.find('class', 'portrait').attrs['data-number'], 4);
+  app.photos.set(6, 'photos/6.jpg');
+  assert.ok(portrait(g, app.teams.get(1)).find('src', 'photos/6.jpg'));
+  const { view } = await render({ params: new URLSearchParams('view=roster') });
+  const grid = view.at(-1), input = view[1].find('type', 'search');
+  assert.ok(grid.find('href', '#goalie-6'));
+  assert.ok(grid.find('href', '#player-427'));
+  input.value = 'chappaqua';
+  input.dispatchEvent(new Event('input'));
+  assert.match(grid.textContent, /Aerin Frankel/);
+  assert.doesNotMatch(grid.textContent, /Payten Evans/);
+});
 
 test('380: charge the offender and identify the server', () => {
   const events = read('2027/games/380'), game = games.find((g) => g.id === 380);

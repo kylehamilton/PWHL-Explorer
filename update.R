@@ -41,7 +41,8 @@ if (!force &&
     has_history &&
     identical(old$source$all, fingerprints$all) &&
     old$season == season) {
-  message("No source changes since the last update. Nothing to do.")
+  message("No game changes since the last update. Refreshing rosters.")
+  refresh_rosters(season, live)
   quit(save = "no", status = 0)
 }
 
@@ -232,10 +233,10 @@ for (s in setdiff(unique(d$events$season), season)) {
     )
   }
 }
-# Keep what slotwork.R has added, which is refreshed after this script, and the
-# odds by date from finished seasons.
+# Preserve the last good rosters, SlotWork extras and historical odds.
 for (s in list.files(staging)) {
   kept <- file.path(live, s, c(
+    "roster.json",
     "slotwork",
     "slotwork.json",
     if (s != season)
@@ -243,6 +244,7 @@ for (s in list.files(staging)) {
   ))
   file.copy(kept[file.exists(kept)], file.path(staging, s), recursive = TRUE)
 }
+refresh_rosters(season, staging, force)
 for (s in list.files(staging))
   if (dir.exists(file.path(staging, s, "slotwork")))
     write_goals(staging, s)

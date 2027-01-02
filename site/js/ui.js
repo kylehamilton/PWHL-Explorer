@@ -41,6 +41,12 @@ export const fmt = {
     return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
   }
 };
+// Color the displayed sign so values rounded to zero stay neutral.
+export function evaluation(text) {
+  const tone = text.startsWith('+') ? 'positive' : text.startsWith('−') ? 'negative' : null;
+  return tone ? h('span', { class: tone }, text) : text;
+}
+
 // Feed clocks assume every period is 20 minutes. Keep the event's period
 // at exact boundaries (e.g. a penalty at 0:00 and the next faceoff).
 export function gameClock(t, period, type = 'regular') {
@@ -132,7 +138,7 @@ export function table({ cols, rows, caption, label, sort, desc = true, limit, ro
     const body = shown.map((r, i) => h('tr', { class: rowClass ? rowClass(r, i, by, down) : null, role: wrap ? 'row' : null }, cols.map((c) => {
       const v = value(c, r);
       const content = c.cell ? c.cell(r, i) : c.fmt ? c.fmt(v) : v ?? '–';
-      return c.name ? h('th', { scope: 'row', class: classes(c), role: wrap ? 'rowheader' : null }, content) : h('td', { class: classes(c), role: wrap ? 'cell' : null }, content);
+      return c.name ? h('th', { scope: 'row', class: classes(c), role: wrap ? 'rowheader' : null }, content) : h('td', { class: classes(c), role: wrap ? 'cell' : null }, c.evaluation ? evaluation(content) : content);
     })));
     box.replaceChildren(
       scroller({ tabindex: 0, role: 'region', 'aria-label': caption || label || 'Table' },

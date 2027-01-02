@@ -8,6 +8,13 @@ now <- meta$season
 for (s in seasons) {
   games <- get_json(s, "games.json"); teams <- get_json(s, "teams.json")
   players <- get_json(s, "players.json"); goalies <- get_json(s, "goalies.json")
+  if (file.exists(file.path("site/data", s, "roster.json"))) {
+    roster <- get_json(s, "roster.json")
+    stopifnot(!anyDuplicated(roster$id), !anyNA(roster$id), setequal(roster$team, teams$id),
+              is.na(roster$hand) | roster$hand %in% c("L", "R"),
+              is.na(roster$photo) | roster$photo == paste0("https://assets.leaguestat.com/pwhl/240x240/", roster$id, ".jpg"))
+    message("PASS ", s, " roster: ", nrow(roster), " players, ", sum(!is.na(roster$photo)), " photos")
+  }
   finals <- filter(games, final)
   stopifnot(!anyDuplicated(games$id), !anyDuplicated(teams$id), !anyDuplicated(players$id), !anyDuplicated(goalies$id),
             c(games$home, games$away) %in% teams$id, players$team %in% teams$id, goalies$team %in% teams$id, games$home != games$away,

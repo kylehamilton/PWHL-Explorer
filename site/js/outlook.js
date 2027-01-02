@@ -34,7 +34,7 @@ export function stakesCard(outlook, games, n = 5, full = false) {
 export function placesTable(rows, caption) {
   const n = Math.max(...rows.map((r) => r.place_odds?.length || 0));
   if (!n) return null;
-  const shade = (v) => (v >= 0.005 ? `background:color-mix(in srgb,var(--bar) ${Math.round(6 + 42 * v)}%,transparent)` : null);
+  const shade = (v) => (v >= 0.005 ? `background:color-mix(in srgb,var(--cool) ${Math.round(5 + 27 * v)}%,transparent)` : null);
   const show = (v) => (v >= 0.995 ? '>99%' : v >= 0.005 ? fmt.pct(v) : v > 0 ? '<1%' : '0');
   return table({ caption, label: caption, rows: [...rows].sort((a, b) => b.points_mean - a.points_mean), cols: [
     { key: 'team', label: 'Team', name: true, cell: (r) => teamLink(r.id) },

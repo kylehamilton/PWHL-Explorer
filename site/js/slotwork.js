@@ -2,7 +2,7 @@
 // optional, so everything here copes with a missing file.
 import { app, inSeason, isCurrent, team, to, players } from './data.js';
 import { h, fmt, card, table } from './ui.js';
-import { badge } from './theme.js';
+import { portrait } from './theme.js';
 
 const HOME = 'https://slotwork.com/';
 const safe = (url) => (/^https:\/\/(www\.youtube\.com|youtu\.be|slotwork\.com)\//.test(url || '') ? url : null);
@@ -39,7 +39,7 @@ export function extrasCard(x, g) {
   };
   const lines = [g.away, g.home].filter((side) => x.lines.some((l) => l.team === side));
   return card('Three stars and line combinations',
-    x.stars.length ? h('ol', { class: 'stars' }, x.stars.map((p) => h('li', null, h('span', { class: 'who' }, badge(team(p.team)), h('span', null, who(p))), h('span', { class: 'soft' }, p.line)))) : null,
+    x.stars.length ? h('ol', { class: 'stars' }, x.stars.map((p) => h('li', null, h('span', { class: 'who' }, portrait(p, team(p.team), true), h('span', null, who(p))), h('span', { class: 'soft' }, p.line)))) : null,
     lines.length ? h('div', { class: 'grid two' }, lines.map((side) => h('div', { class: 'stack', style: 'gap:10px' }, h('h3', null, team(side).city), group(side, 'F', 'Forward lines'), group(side, 'D', 'Defense pairs')))) : null,
     app.analyst && x.xg ? h('p', { class: 'soft small' }, `Expected goals in SlotWork\u2019s model: ${team(g.away).city} ${fmt.d1(x.xg.away)} and ${team(g.home).city} ${fmt.d1(x.xg.home)}.`) : null,
     h('p', { class: 'soft small' }, 'Stars, lines and video links from ', out(safe(x.url) || HOME, {}, 'SlotWork'), '.'));

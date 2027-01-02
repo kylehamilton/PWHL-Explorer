@@ -33,15 +33,21 @@ export function niceTicks(max, n = 4) {
 // ---- Half rink, goal at the top ----
 const X = (y) => 42.5 - y, Y = (x) => 100 - x;
 function halfRink(...marks) {
+  return drawRink(null, marks);
+}
+function drawRink(heat, marks) {
   return s('svg', { class: 'rink', viewBox: '-1 -1 87 79' },
     s('path', { d: 'M0 78V28A28 28 0 0 1 28 0H57A28 28 0 0 1 85 28V78', fill: 'var(--rink)', stroke: 'var(--ink)', 'stroke-width': 0.5 }),
+    heat,
+    // Keep cell colors true to the legend. Fade only the rink markings.
+    s('g', { 'pointer-events': 'none', opacity: heat ? 0.5 : 1 },
     s('line', { x1: 5.75, y1: 11, x2: 79.25, y2: 11, stroke: 'var(--rink-red)', 'stroke-width': 0.35 }),
     s('line', { x1: 0.25, y1: 75, x2: 84.75, y2: 75, stroke: 'var(--rink-blue)', 'stroke-width': 1 }),
     [20.5, 64.5].map((x) => [
       s('circle', { cx: x, cy: 31, r: 15, fill: 'none', stroke: 'var(--rink-soft)', 'stroke-width': 0.3 }),
       s('circle', { cx: x, cy: 31, r: 0.9, fill: 'var(--rink-soft)' })]),
     s('path', { d: 'M36.5 11A6 6 0 0 0 48.5 11Z', fill: 'var(--crease)', stroke: 'var(--rink-red)', 'stroke-width': 0.3 }),
-    s('rect', { x: 39.5, y: 7.6, width: 6, height: 3.4, fill: 'none', stroke: 'var(--soft)', 'stroke-width': 0.5 }), marks);
+    s('rect', { x: 39.5, y: 7.6, width: 6, height: 3.4, fill: 'none', stroke: 'var(--soft)', 'stroke-width': 0.5 })), marks);
 }
 
 // Shot map with filters and Previous / Next buttons.
@@ -122,6 +128,16 @@ function zoneName(cx, cy) {
   if (Math.abs(cy) <= 12.5) return cx >= 72 ? 'Inner slot' : cx >= 54 ? 'High slot' : 'Center point';
   return (cy > 0 ? 'Left ' : 'Right ') + (cx >= 84 ? 'corner' : cx >= 54 ? 'circle' : cx >= 45 ? 'wing' : 'point');
 }
+// Shared by every team, season and side of the rink. Only the color saturates.
+const HEAT_LIMIT = 0.10;
+export function heatFill(delta) {
+  const strength = Math.min(1, Math.abs(delta) / HEAT_LIMIT);
+  const hue = delta > 0 ? 'warm' : 'cool';
+  const [from, to] = strength < 0.5 ? ['neutral', hue + '-mid'] : [hue + '-mid', hue];
+  const percent = Math.round((strength * 2 - (strength < 0.5 ? 0 : 1)) * 100);
+  return `color-mix(in srgb, var(--${from}), var(--${to}) ${percent}%)`;
+}
+
 export function heatMap(shots, grid, games, label) {
   const at = (c, r) => c * 17 + r;
   const mine = new Float64Array(15 * 17);
@@ -155,17 +171,14 @@ export function heatMap(shots, grid, games, label) {
   const v = smooth(smooth(diff));
   const smMine = smooth(smooth(mine));
   const smLeague = smooth(smooth(league));
-  const top = Math.max(0.06, ...v.map(Math.abs));
   const id = 'clip' + Math.random().toString(36).slice(2);
-  const cells = [];
+  const cells = [], signs = [];
   for (let c = 0; c < 15; c++) for (let r = 0; r < 17; r++) {
     const idx = at(c, r);
-    const z = v[idx] / top;
     const cx = 25 + 5 * c + 2.5, cy = -42.5 + 5 * r + 2.5;
     const rect = s('rect', {
       x: X(-42.5 + 5 * r + 5), y: Y(25 + 5 * c + 5), width: 5.05, height: 5.05,
-      fill: Math.abs(z) < 0.12 ? 'transparent' : z > 0 ? 'var(--warm)' : 'var(--cool)',
-      'fill-opacity': Math.abs(z) < 0.12 ? 0 : (Math.abs(z) * 0.8).toFixed(2)
+      fill: heatFill(v[idx])
     });
     if (smMine[idx] > 0.005 || smLeague[idx] > 0.005) {
       const d = smMine[idx] - smLeague[idx];
@@ -175,10 +188,16 @@ export function heatMap(shots, grid, games, label) {
       ]);
     }
     cells.push(rect);
+    // Mark the most intense cells by direction even in a monochrome view.
+    if (Math.abs(v[idx]) >= HEAT_LIMIT) {
+      signs.push(s('text', { x: X(cy), y: Y(cx), 'text-anchor': 'middle', 'dominant-baseline': 'central',
+        'font-size': 3.6, 'font-weight': 600, fill: 'var(--card)', 'pointer-events': 'none',
+        'aria-hidden': 'true' }, v[idx] > 0 ? '+' : '−'));
+    }
   }
-  const svg = halfRink(
+  const svg = drawRink([
     s('clipPath', { id }, s('path', { d: 'M0.4 75V28A27.6 27.6 0 0 1 28 0.4H57A27.6 27.6 0 0 1 84.6 28V75Z' })),
-    s('g', { 'clip-path': `url(#${id})` }, cells));
+    s('g', { 'clip-path': `url(#${id})` }, cells)], signs);
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', label);
   return svg;
@@ -194,9 +213,14 @@ export function teamShotMap(shots, label) {
   svg.setAttribute('aria-label', label);
   return svg;
 }
-export const heatKey = () => h('ul', { class: 'key' },
-  h('li', null, h('span', { class: 'dot', style: 'background:var(--warm)' }), 'More shots than average'),
-  h('li', null, h('span', { class: 'dot', style: 'background:var(--cool)' }), 'Fewer'));
+export const heatKey = () => h('div', { class: 'heat-key' },
+  h('span', null, 'Fewer shots'), h('span', null, 'League avg.'), h('span', null, 'More shots'),
+  h('i', { 'aria-hidden': 'true' }),
+  h('span', null, '≤ −' + fmt.d2(HEAT_LIMIT)), h('span', null, '0'), h('span', null, '≥ +' + fmt.d2(HEAT_LIMIT)));
+
+const gridStroke = (value) => value === 0
+  ? { stroke: 'var(--baseline)', 'stroke-width': 1.5 }
+  : { stroke: 'var(--faint)' };
 
 // ---- Running goals against expected goals ----
 export function goalsVsXg(games) {
@@ -207,16 +231,16 @@ export function goalsVsXg(games) {
   const fig = chart((w) => {
     const hgt = 230, px = scale(0, Math.max(1, pts.length - 1), 30, w - 58), py = scale(0, top, hgt - 26, 12);
     const path = (k) => pts.map((p, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(p[k]).toFixed(1)).join('');
-    const close = Math.abs(py(g) - py(x)) < 17, mid = (py(g) + py(x)) / 2, up = g >= x ? -1 : 1;
+    const close = Math.abs(py(g) - py(x)) < 19, mid = Math.min(hgt - 36, (py(g) + py(x)) / 2), up = g >= x ? -1 : 1;
     const svg = s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}` },
       niceTicks(top, 3).filter(Number.isInteger).map((t) => [
-        s('line', { x1: 30, x2: w - 58, y1: py(t), y2: py(t), stroke: 'var(--faint)' }), s('text', { x: 22, y: py(t) + 4, 'text-anchor': 'end' }, t)]),
+        s('line', { x1: 30, x2: w - 58, y1: py(t), y2: py(t), ...gridStroke(t) }), s('text', { x: 22, y: py(t) + 4, 'text-anchor': 'end' }, t)]),
       s('text', { x: 30, y: hgt - 4 }, 'Game 1'), pts.length > 1 ? s('text', { x: w - 58, y: hgt - 4, 'text-anchor': 'end' }, 'Game ' + pts.length) : null,
-      s('path', { d: path('x'), fill: 'none', style: 'stroke:var(--main)', 'stroke-width': 2, 'stroke-dasharray': '7 4', 'stroke-linejoin': 'round' }),
-      s('path', { d: path('g'), fill: 'none', style: 'stroke:var(--line)', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }),
+      s('path', { d: path('g'), fill: 'none', style: 'stroke:var(--line)', 'stroke-width': 3, 'stroke-linejoin': 'round' }),
+      s('path', { d: path('x'), fill: 'none', style: 'stroke:var(--main)', 'stroke-width': 2, 'stroke-dasharray': '6 4', 'stroke-linejoin': 'round' }),
       pts.length === 1 ? [s('circle', { cx: px(0), cy: py(x), r: 4, style: 'fill:var(--main)' }), s('circle', { cx: px(0), cy: py(g), r: 4, style: 'fill:var(--line)' })] : null,
-      s('text', { class: 'strong', x: w - 50, y: (close ? mid + up * 9 : py(g)) + 5 }, 'Goals'),
-      s('text', { class: 'strong', x: w - 50, y: (close ? mid - up * 9 : py(x)) + 5 }, 'xG'));
+      s('text', { class: 'strong', x: w - 50, y: (close ? mid - up * 10 : py(g)) + 5 }, 'Goals'),
+      s('text', { class: 'strong', x: w - 50, y: (close ? mid + up * 10 : py(x)) + 5 }, 'xG'));
     const cross = s('line', { y1: 12, y2: hgt - 26, stroke: 'var(--soft)', visibility: 'hidden' });
     svg.append(cross);
     svg.addEventListener('pointermove', (e) => {
@@ -267,25 +291,37 @@ export function trend({ series, label, tips, xLabels, tight = false, refLine, re
   const room = Math.max(44, 14 + 8.5 * Math.max(...series.map((q) => q.name.length)));
   const spot = at || Array.from({ length: n }, (_, i) => i), first = spot[0], end = Math.max(first + 1, spot[n - 1]);
   return chart((w) => {
-    const hgt = height, left = formatTick ? 42 : 34, r = w - room, along = scale(first, end, left, r), px = (i) => along(spot[i]), py = scale(lo, hi, hgt - 26, 10);
+    const hgt = height, left = formatTick ? 48 : 40, r = w - room, along = scale(first, end, left, r), px = (i) => along(spot[i]), py = scale(lo, hi, hgt - 26, 10);
     const ends = spread(series.map((q) => ({ q, y: py(q.v.at(-1) ?? lo) })).sort((a, b) => a.y - b.y), 16, 10, hgt - 24);
     const ticks = lo < 0 || tight ? rangeTicks(lo, hi, 3) : niceTicks(hi, 3);
     const cross = s('line', { y1: 10, y2: hgt - 26, stroke: 'var(--soft)', visibility: 'hidden' });
-    const xMarks = xLabels
-      ? xLabels.map((t, i) => s('text', { x: px(i), y: hgt - 4, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle' }, t))
-      : [s('text', { x: left, y: hgt - 4 }, 'Game 1'), n > 1 ? s('text', { x: r, y: hgt - 4, 'text-anchor': 'end' }, 'Game ' + n) : null];
+    // Reserve the endpoints first. Thin only intermediate dates and seasons.
+    const labels = xLabels || spot.map((_, i) => i === 0 || i === n - 1 ? 'Game ' + (i + 1) : '');
+    const textWidth = (value) => value.length * 8;
+    let next = left + textWidth(labels[0]) + 8;
+    const last = Math.max(r, next + textWidth(labels.at(-1)));
+    const xMarks = labels.map((text, i) => {
+      if (!text) return null;
+      const x = i === 0 ? left : i === n - 1 ? last : px(i);
+      if (i > 0 && i < n - 1) {
+        const half = textWidth(text) / 2;
+        if (x - half < next || x + half + 8 > last - textWidth(labels.at(-1))) return null;
+        next = x + half + 8;
+      }
+      return s('text', { x, y: hgt - 4, 'text-anchor': i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle' }, text);
+    });
     const svg = s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}` },
-      ticks.map((t) => [s('line', { x1: left, x2: r, y1: py(t), y2: py(t), stroke: 'var(--faint)' }), s('text', { x: left - 6, y: py(t) + 4, 'text-anchor': 'end' }, formatTick ? formatTick(t) : t)]),
+      ticks.map((t) => [s('line', { x1: left, x2: r, y1: py(t), y2: py(t), ...gridStroke(t) }), s('text', { x: left - 6, y: py(t) + 4, 'text-anchor': 'end' }, formatTick ? formatTick(t) : t)]),
       refLine !== undefined ? [
-        s('line', { x1: left, x2: r, y1: py(refLine), y2: py(refLine), stroke: 'var(--control)', 'stroke-dasharray': '4 4', 'stroke-width': 1.2 })
+        s('line', { x1: left, x2: r, y1: py(refLine), y2: py(refLine), stroke: 'var(--baseline)', 'stroke-dasharray': '6 4', 'stroke-width': 1.5 })
       ] : null,
       xMarks,
       [...series].sort((a, b) => (b.dim ? 1 : 0) - (a.dim ? 1 : 0)).map((q) => [
-        s('path', { 'stroke-opacity': q.dim ? 0.18 : null, d: q.v.map((v, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1)).join(''), fill: 'none', style: 'stroke:' + q.color, 'stroke-width': 2.5, 'stroke-dasharray': q.dash, 'stroke-linejoin': 'round' }),
+        s('path', { 'stroke-opacity': q.dim ? 0.18 : null, d: q.v.map((v, i) => (i ? 'L' : 'M') + px(i).toFixed(1) + ' ' + py(v).toFixed(1)).join(''), fill: 'none', style: 'stroke:' + q.color, 'stroke-width': q.dash ? 2 : 2.75, 'stroke-dasharray': q.dash, 'stroke-linejoin': 'round' }),
         dots || q.v.length === 1 ? q.v.map((v, i) => s('circle', { cx: px(i), cy: py(v), r: 3.5, style: 'fill:' + q.color })) : null
       ]),
-      refLine !== undefined && refLabel ? s('text', { class: 'halo', x: r - 2, y: py(refLine) - 4, 'text-anchor': 'end', 'font-size': 12 }, refLabel) : null,
-      ends.map((e) => s('text', { class: 'strong', x: r + 7, y: e.y + 5, 'fill-opacity': e.q.dim ? 0.4 : null }, e.q.name)), cross);
+      refLine !== undefined && refLabel ? s('text', { class: 'halo', x: r - 2, y: Math.max(14, py(refLine) - 4), 'text-anchor': 'end' }, refLabel) : null,
+      ends.map((e) => s('text', { class: e.q.dim ? null : 'strong', x: r + 7, y: e.y + 5, fill: e.q.dim ? 'var(--soft)' : 'var(--ink)' }, e.q.name)), cross);
     svg.addEventListener('pointermove', (e) => {
       const x = e.clientX - svg.getBoundingClientRect().left;
       const i = spot.reduce((best, _, k) => (Math.abs(px(k) - x) < Math.abs(px(best) - x) ? k : best), 0);
@@ -332,13 +368,13 @@ export function scatter(rows, { x, y, xLabel, yLabel, fx, fy, label }) {
       const end = d.X > w - 130, box = { x: end ? d.X - 120 : d.X, y: d.Y };
       if (placed.some((q) => Math.abs(q.y - box.y) < 16 && Math.abs(q.x - box.x) < 125)) return null;
       placed.push(box);
-      return s('text', { class: 'strong', x: d.X + (end ? -9 : 9), y: d.Y + 5, 'text-anchor': end ? 'end' : 'start' }, d.r.name.split(' ').slice(1).join(' '));
+      return s('text', { class: 'strong halo', x: d.X + (end ? -9 : 9), y: d.Y + 5, 'text-anchor': end ? 'end' : 'start' }, d.r.name.split(' ').slice(1).join(' '));
     });
     const svg = s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}`, style: 'cursor:pointer;touch-action:pan-y' },
-      niceTicks(my, 4).map((t) => [s('line', { x1: l, x2: w - 12, y1: py(t), y2: py(t), stroke: 'var(--faint)' }), s('text', { x: l - 7, y: py(t) + 4, 'text-anchor': 'end' }, t)]),
+      niceTicks(my, 4).map((t) => [s('line', { x1: l, x2: w - 12, y1: py(t), y2: py(t), ...gridStroke(t) }), s('text', { x: l - 7, y: py(t) + 4, 'text-anchor': 'end' }, t)]),
       niceTicks(mx, 5).map((t) => s('text', { x: px(t), y: hgt - b + 18, 'text-anchor': 'middle' }, t)),
-      s('line', { x1: px(cx), x2: px(cx), y1: 12, y2: hgt - b, stroke: 'var(--soft)', 'stroke-dasharray': '6 4', 'stroke-width': 1.2 }),
-      s('line', { x1: l, x2: w - 12, y1: py(cy), y2: py(cy), stroke: 'var(--soft)', 'stroke-dasharray': '6 4', 'stroke-width': 1.2 }),
+      s('line', { x1: px(cx), x2: px(cx), y1: 12, y2: hgt - b, stroke: 'var(--baseline)', 'stroke-dasharray': '6 4', 'stroke-width': 1.5 }),
+      s('line', { x1: l, x2: w - 12, y1: py(cy), y2: py(cy), stroke: 'var(--baseline)', 'stroke-dasharray': '6 4', 'stroke-width': 1.5 }),
       dots.map((d) => s('circle', { cx: d.X, cy: d.Y, r: 5, fill: teamColor(team(d.r.team)), stroke: 'var(--dot-ring)', 'stroke-width': 1.5, 'fill-opacity': 0.9 })),
       names, ring,
       s('text', { x: (l + w - 12) / 2, y: hgt - 5, 'text-anchor': 'middle' }, xLabel),
@@ -369,17 +405,17 @@ export function range(low, mid, high, max, title) {
 const MARK = 'var(--soft)', MISS = 'var(--warm)';
 export function plot({ x, y, xt, yt, xLabel, dots = [], bars = [], lines = [], label, r = 4.5, tips }) {
   return chart((w) => {
-    const hgt = 230, l = 44, px = scale(...x, l, w - 14), py = scale(...y, hgt - 44, 10);
+    const hgt = 230, l = 50, px = scale(...x, l, w - 14), py = scale(...y, hgt - 44, 10);
     return s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}` },
-      yt.map(([v, t]) => [s('line', { x1: l, x2: w - 14, y1: py(v), y2: py(v), stroke: 'var(--faint)' }), s('text', { x: l - 7, y: py(v) + 4, 'text-anchor': 'end' }, t)]),
+      yt.map(([v, t]) => [s('line', { x1: l, x2: w - 14, y1: py(v), y2: py(v), ...gridStroke(v) }), s('text', { x: l - 7, y: py(v) + 4, 'text-anchor': 'end' }, t)]),
       xt.map(([v, t]) => s('text', { x: px(v), y: hgt - 25, 'text-anchor': 'middle' }, t)),
-      bars.map(([v, t]) => s('rect', { x: px(v) - 12, y: py(t), width: 24, height: Math.max(0, py(y[0]) - py(t)), rx: 3, fill: 'var(--quiet)' })),
+      bars.map(([v, t]) => s('rect', { x: px(v) - 12, y: py(t), width: 24, height: Math.max(0, py(y[0]) - py(t)), rx: 3, fill: 'var(--quiet)', stroke: 'var(--baseline)' })),
       lines.map((q) => s('polyline', { points: q.map((p) => px(p[0]) + ',' + py(p[1])).join(' '), fill: 'none', stroke: 'var(--soft)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' })),
       dots.map((d, i) => {
         const c = d.miss ? MISS : MARK;
         const g = s('g', null,
           d.low !== undefined ? s('line', { x1: px(d.x), x2: px(d.x), y1: py(Math.max(d.low, y[0])), y2: py(Math.min(d.high, y[1])), stroke: c, 'stroke-width': 2 }) : null,
-          s('circle', { cx: px(d.x), cy: py(d.y), r, fill: c, 'fill-opacity': r < 4 ? 0.55 : 1 }),
+          s('circle', { cx: px(d.x), cy: py(d.y), r, fill: c, 'fill-opacity': r < 4 ? 0.8 : 1 }),
           s('circle', { cx: px(d.x), cy: py(d.y), r: 12, fill: 'transparent' }));
         return tips ? tip(g, ...tips(d, i)) : g;
       }),
